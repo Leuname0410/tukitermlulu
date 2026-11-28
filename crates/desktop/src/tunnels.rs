@@ -502,39 +502,39 @@ where
         };
         let (connection, active) = {
             let mut guard = entry.lock().await;
-            guard.generation += 1;
-            guard.cancel.notify_waiters();
-            guard.reconnecting = false;
-            // Un secreto tecleado para un prompt cancelado nunca se reutiliza.
-            guard.password = None;
-            guard.passphrase = None;
-            guard.approved_fingerprint = None;
-            let active = !guard.tunnels.is_empty();
-            (
-                if active {
-                    None
-                } else {
-                    guard.connection.take()
-                },
-                active,
-            )
+            if !guard.tunnels.is_empty() {
+                // Los túneles en marcha necesitan sus secretos y su bucle de reconexión.
+                (None, true)
+            } else {
+                guard.generation += 1;
+                guard.cancel.notify_waiters();
+                guard.reconnecting = false;
+                // Un secreto tecleado para un prompt cancelado nunca se reutiliza.
+                guard.password = None;
+                guard.passphrase = None;
+                guard.approved_fingerprint = None;
+                (guard.connection.take(), false)
+            }
         };
+        if active {
+            info!(
+                event = "tunnel",
+                operation = "cancel",
+                session = session_id.get(),
+                result = "kept_active"
+            );
+            return;
+        }
         if let Some(connection) = connection {
             self.runner.stop_connection(connection).await;
             self.close(connection, session_id).await;
         }
-        if !active {
-            self.remove_session(session_id, &entry).await;
-        }
+        self.remove_session(session_id, &entry).await;
         info!(
             event = "tunnel",
             operation = "cancel",
             session = session_id.get(),
-            result = if active {
-                "secrets_discarded"
-            } else {
-                "discarded"
-            }
+            result = "discarded"
         );
     }
 
