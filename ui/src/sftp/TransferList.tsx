@@ -2,12 +2,12 @@ import { useEffect, useState, type JSX } from "react";
 import {
   cancelTransfer,
   clearTransfers,
-  isCommandError,
   logUiError,
   onTransfers,
   type TransferDto,
   type TransferState,
 } from "../lib/api";
+import { errorText } from "../lib/errorText";
 
 export interface TransferListProps {
   /** Estado externo opcional; sin él el componente se suscribe a `onTransfers`. */
@@ -22,11 +22,6 @@ const STATE_LABELS: Record<TransferState, string> = {
   failed: "Fallida",
   cancelled: "Cancelada",
 };
-
-function errorText(cause: unknown): string {
-  if (isCommandError(cause)) return cause.message;
-  return cause instanceof Error ? cause.message : "No se pudo actualizar la transferencia";
-}
 
 /** Lista compacta de transferencias con progreso, cancelación y limpieza. */
 export function TransferList({ transfers, onError }: TransferListProps): JSX.Element {
@@ -59,7 +54,7 @@ export function TransferList({ transfers, onError }: TransferListProps): JSX.Ele
 
   function report(cause: unknown): void {
     logUiError("transfers.action", cause);
-    onError?.(errorText(cause));
+    onError?.(errorText(cause, "No se pudo actualizar la transferencia"));
   }
 
   return (

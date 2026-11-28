@@ -1,3 +1,5 @@
+import { isCommandError } from "./api";
+
 /** Módulos de la banda 5xx (ADR-008); la UI no define causas en este ticket. */
 export const UI_MODULE = {
   App: 501,
@@ -15,4 +17,12 @@ export const UI_MODULE = {
 /** Añade el código estable al mensaje visible, cuando lo hay. */
 export function withCode(message: string, code?: number): string {
   return code === undefined ? message : `${message} (Error ${code})`;
+}
+
+/** Texto visible de un error: con código si es del backend, mensaje o fallback en caso contrario. */
+export function errorText(error: unknown, fallback: string): string {
+  if (isCommandError(error)) {
+    return withCode(error.message, error.code);
+  }
+  return error instanceof Error ? error.message : fallback;
 }

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   enqueueUpload,
-  isCommandError,
   logUiError,
   onFileDrop,
   onTransfers,
   type FileDropEvent,
   type TransferDto,
 } from "../lib/api";
+import { errorText } from "../lib/errorText";
 import { parentPath } from "./sidebarModel";
 
 interface Point {
@@ -37,11 +37,6 @@ function isInside(element: HTMLElement | null, point: Point): boolean {
   return (
     point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom
   );
-}
-
-function messageFrom(cause: unknown): string {
-  if (isCommandError(cause)) return cause.message;
-  return cause instanceof Error ? cause.message : "No se pudo encolar la subida";
 }
 
 /** Detecta el rechazo del backend a una ruta que no es un archivo. */
@@ -100,7 +95,7 @@ export function useFileDrop({
               logUiError("sftp.enqueueUpload", cause);
               enqueueErrorLogged = true;
             }
-            const message = messageFrom(cause);
+            const message = errorText(cause, "No se pudo encolar la subida");
             latest.current.onError(
               isFolder(message) ? "Las carpetas aún no se pueden subir" : message,
             );

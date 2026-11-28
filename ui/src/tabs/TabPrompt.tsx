@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import { HostKeyDialog } from "../dialogs/HostKeyDialog";
+import { errorText } from "../lib/errorText";
 import { SecretDialog } from "../dialogs/SecretDialog";
 import type { TabController } from "./tabController";
 import type { Tab } from "./tabState";
@@ -98,7 +99,7 @@ export function TabPrompt({
   ) {
     return (
       <>
-        <p>{status.error.message}</p>
+        <p>{errorText(status.error, status.error.message)}</p>
         <SecretDialog kind="password" offerRemember onSubmit={sendPassword} onCancel={cancelSecret} />
       </>
     );
@@ -119,7 +120,7 @@ export function TabPrompt({
   if (status.kind === "error") {
     return (
       <div>
-        <p>{status.error.message}</p>
+        <p>{errorText(status.error, status.error.message)}</p>
         <button type="button" onClick={() => void controller.reconnect(DEFAULT_SIZE)}>
           Reintentar
         </button>

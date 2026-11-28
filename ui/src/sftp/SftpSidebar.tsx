@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import type { EntryDto, TransferDto } from "../lib/api";
-import { isCommandError, logUiError, onTransfers, sftpHome, sftpList } from "../lib/api";
+import { logUiError, onTransfers, sftpHome, sftpList } from "../lib/api";
+import { errorText } from "../lib/errorText";
 import { EntryMenu } from "./EntryMenu";
 import { formatSize, joinPath, parentPath, sortEntries, type SortKey } from "./sidebarModel";
 import { TransferList } from "./TransferList";
@@ -22,13 +23,6 @@ interface MenuState {
   x: number;
   y: number;
   entry?: EntryDto;
-}
-
-function errorText(cause: unknown): string {
-  if (isCommandError(cause)) {
-    return cause.message;
-  }
-  return cause instanceof Error ? cause.message : "No se pudo listar el directorio remoto";
 }
 
 /** Explorador SFTP: lista el directorio actual y permite navegar por él. */
@@ -72,7 +66,7 @@ export function SftpSidebar({
       } catch (cause) {
         if (token === requestRef.current) {
           logUiError("sftp.list", cause);
-          setError(errorText(cause));
+          setError(errorText(cause, "No se pudo listar el directorio remoto"));
         }
       } finally {
         if (token === requestRef.current) {
@@ -142,7 +136,7 @@ export function SftpSidebar({
       } catch (cause) {
         if (token === requestRef.current) {
           logUiError("sftp.home", cause);
-          setError(errorText(cause));
+          setError(errorText(cause, "No se pudo listar el directorio remoto"));
           setBusy(false);
         }
       }

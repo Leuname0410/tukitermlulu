@@ -3,12 +3,12 @@ import type { EntryDto } from "../lib/api";
 import {
   downloadsDir,
   enqueueDownload,
-  isCommandError,
   logUiError,
   sftpMkdir,
   sftpRemove,
   sftpRename,
 } from "../lib/api";
+import { errorText } from "../lib/errorText";
 import { joinPath, parentPath } from "./sidebarModel";
 import { PermissionsDialog } from "./PermissionsDialog";
 
@@ -24,11 +24,6 @@ export interface EntryMenuProps {
 }
 
 type Form = "none" | "rename" | "mkdir";
-
-function errorText(cause: unknown): string {
-  if (isCommandError(cause)) return cause.message;
-  return cause instanceof Error ? cause.message : "No se pudo completar la operación";
-}
 
 /** Menú contextual de una entrada (o del fondo) con las acciones de archivo remoto. */
 export function EntryMenu({
@@ -73,7 +68,7 @@ export function EntryMenu({
       onClose();
     } catch (cause) {
       logUiError(operation, cause);
-      onError(errorText(cause));
+      onError(errorText(cause, "No se pudo completar la operación"));
       onClose();
     }
   }
@@ -120,7 +115,7 @@ export function EntryMenu({
   function copyPath(): void {
     void navigator.clipboard.writeText(path).catch((cause: unknown) => {
       logUiError("sftp.copyPath", cause);
-      onError(errorText(cause));
+      onError(errorText(cause, "No se pudo completar la operación"));
     });
     onClose();
   }

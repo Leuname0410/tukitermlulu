@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from "react";
-import { isCommandError, logUiError, sftpChmod } from "../lib/api";
+import { logUiError, sftpChmod } from "../lib/api";
+import { errorText } from "../lib/errorText";
 
 export interface PermissionsDialogProps {
   connectionId: number;
@@ -27,11 +28,6 @@ function parseOctal(text: string): number | null {
   if (!/^[0-7]{1,4}$/.test(digits)) return null;
   const parsed = Number.parseInt(digits, 8);
   return Number.isFinite(parsed) && parsed >= 0 && parsed <= 0o7777 ? parsed : null;
-}
-
-function errorText(cause: unknown): string {
-  if (isCommandError(cause)) return cause.message;
-  return cause instanceof Error ? cause.message : "No se pudieron cambiar los permisos";
 }
 
 /** Diálogo de permisos Unix: casillas rwx y campo octal sincronizados en ambos sentidos. */
@@ -100,7 +96,7 @@ export function PermissionsDialog({
       onClose();
     } catch (cause) {
       logUiError("sftp.chmod", cause);
-      onError(errorText(cause));
+      onError(errorText(cause, "No se pudieron cambiar los permisos"));
     }
   }
 

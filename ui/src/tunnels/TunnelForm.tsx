@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type JSX } from "react";
 import type { SessionDto, TunnelDto, TunnelInput } from "../lib/api";
+import { errorText } from "../lib/errorText";
 import {
   defaultTunnelInput,
   formValuesFromTunnel,
@@ -75,7 +76,7 @@ export function TunnelForm({ sessions, editing, onSave, onCancelEdit }: Props): 
       else setValues((v) => ({ ...defaultTunnelInput(v.kind, v.sessionId) }));
     } catch (err) {
       // log-exempt: TunnelsView ya registra este fallo con logUiError; aquí solo se muestra.
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err, String(err)));
     }
   }
 

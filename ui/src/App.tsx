@@ -6,7 +6,6 @@ import {
   deleteSession as apiDeleteSession,
   duplicateSession as apiDuplicateSession,
   exportDiagnostics as apiExportDiagnostics,
-  isCommandError,
   listFolders,
   listSessions,
   logUiError,
@@ -18,6 +17,7 @@ import {
   type SessionDto,
   type SessionInput,
 } from "./lib/api";
+import { errorText } from "./lib/errorText";
 import { SessionForm } from "./sessions/SessionForm";
 import { SessionTree } from "./sessions/SessionTreeView";
 import { sessionTarget } from "./sessions/sessionTree";
@@ -209,11 +209,7 @@ export default function App(): JSX.Element {
       setDiagnosticResult({ kind: "ok", path });
     } catch (error) {
       logUiError("app.exportDiagnostics", error);
-      const message = isCommandError(error)
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "No se pudo exportar el diagnóstico";
+      const message = errorText(error, "No se pudo exportar el diagnóstico");
       setDiagnosticResult({ kind: "error", message });
     }
   }
