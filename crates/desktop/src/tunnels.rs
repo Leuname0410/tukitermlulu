@@ -972,11 +972,14 @@ mod tests {
         let (m, t) = setup(vec![Ok(())], HostKeyStatus::Known, Err(KeyError::PassphraseRequired), r.clone(), ui);
         assert_eq!(m.start(spec(1, &password), password, input(Some("pw"), None, None)).await, StartOutcome::Started);
         // Simula un prompt de reconexión: sin conexión viva, pero con el túnel 1 registrado.
-        {
+        let generation = {
             let state = m.shared.state.lock().await;
             let entry = state.sessions.get(&id).unwrap();
-            entry.lock().await.connection = None;
-        }
+            let mut guard = entry.lock().await;
+            guard.connection = None;
+            guard.reconnecting = true;
+            guard.generation
+        };
         assert_eq!(m.start(spec(2, &key), key, input(None, None, None)).await, StartOutcome::Needs(TunnelPrompt::Passphrase));
         let closes_before = t.state.lock().unwrap().closes;
         m.discard_session(id).await;
@@ -987,7 +990,10 @@ mod tests {
             let state = m.shared.state.lock().await;
             let entry = state.sessions.get(&id).unwrap();
             let guard = entry.lock().await;
-            assert!(guard.password.is_none() && guard.passphrase.is_none());
+            assert!(guard.tunnels.contains(&TunnelId::new(1)));
+            assert_eq!(guard.password.as_ref().map(|s| s.expose()), Some("pw"));
+            assert_eq!(guard.generation, generation);
+            assert!(guard.reconnecting);
         }
         assert!(m.stop(TunnelId::new(1)).await.is_ok());
     }
