@@ -247,8 +247,10 @@ impl TunnelRunner for RusshTunnelRunner {
         spec: &TunnelSpec,
         events: Arc<dyn TunnelEvents>,
     ) -> Result<(), TunnelError> {
-        let mut running = self.running.lock().await;
-        if running.contains_key(&spec.id) {
+        // El registro se bloquea solo para leerlo o escribirlo, nunca durante la red: un
+        // `tcpip-forward` lento no frena los túneles de otras sesiones. El manager ya
+        // serializa los arranques de cada sesión, así que un id no compite consigo mismo.
+        if self.running.lock().await.contains_key(&spec.id) {
             tracing::warn!(
                 event = "tunnel",
                 operation = "start",
@@ -292,7 +294,7 @@ impl TunnelRunner for RusshTunnelRunner {
                 port,
                 result = "ok"
             );
-            running.insert(
+            self.running.lock().await.insert(
                 spec.id,
                 Running {
                     conn,
@@ -418,7 +420,7 @@ impl TunnelRunner for RusshTunnelRunner {
                 }
             }
         });
-        running.insert(
+        self.running.lock().await.insert(
             spec.id,
             Running {
                 conn,
