@@ -93,6 +93,23 @@ pub enum RepositoryError {
     Io,
 }
 
+/// Fallos al abrir o mantener un túnel. Nunca incluyen direcciones ni secretos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TunnelError {
+    #[error("tunnel bind port is already in use")]
+    PortInUse,
+    #[error("failed to bind the tunnel listen address")]
+    Bind,
+    #[error("tunnel connection failed")]
+    Connection,
+    #[error("the server rejected the tunnel forward request")]
+    Rejected,
+    #[error("tunnel not found")]
+    NotFound,
+    #[error("tunnel I/O failed")]
+    Io,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

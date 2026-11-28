@@ -1,99 +1,304 @@
 //! Tipos de dominio de túneles. Sin I/O.
 
+use std::net::{IpAddr, Ipv4Addr};
+
+use crate::error::DomainError;
+use crate::host::{Hostname, Port};
+use crate::port_errors::TunnelError;
+use crate::session::SessionId;
+
+/// Identificador opaco de un túnel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TunnelId(u64);
+impl TunnelId {
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Dirección local donde escucha un túnel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BindAddress(IpAddr);
+impl BindAddress {
+    pub fn new(ip: IpAddr) -> Self {
+        Self(ip)
+    }
+    /// Dirección de loopback IPv4 usada por defecto.
+    pub fn loopback() -> Self {
+        Self(IpAddr::V4(Ipv4Addr::LOCALHOST))
+    }
+    pub fn get(self) -> IpAddr {
+        self.0
+    }
+    pub fn is_loopback(&self) -> bool {
+        self.0.is_loopback()
+    }
+}
+
+/// Bind remoto de un reenvío inverso; `AllInterfaces` exige `allow_lan`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteBind {
+    Localhost,
+    AllInterfaces,
+}
+impl RemoteBind {
+    /// Valor que espera el servidor SSH.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Localhost => "localhost",
+            Self::AllInterfaces => "",
+        }
+    }
+}
+
+/// Configuración de reenvío de un túnel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunnelKind {
+    Local {
+        bind: BindAddress,
+        bind_port: Port,
+        target_host: Hostname,
+        target_port: Port,
+    },
+    Remote {
+        remote_bind: RemoteBind,
+        remote_port: Port,
+        target_host: Hostname,
+        target_port: Port,
+    },
+    Dynamic {
+        bind: BindAddress,
+        bind_port: Port,
+    },
+}
+impl TunnelKind {
+    /// Crea un reenvío local validando el destino.
+    pub fn local(
+        bind: BindAddress,
+        bind_port: Port,
+        target_host: &str,
+        target_port: Port,
+    ) -> Result<Self, DomainError> {
+        Ok(Self::Local {
+            bind,
+            bind_port,
+            target_host: Hostname::new(target_host)?,
+            target_port,
+        })
+    }
+    /// Crea un reenvío remoto validando el destino.
+    pub fn remote(
+        remote_bind: RemoteBind,
+        remote_port: Port,
+        target_host: &str,
+        target_port: Port,
+    ) -> Result<Self, DomainError> {
+        Ok(Self::Remote {
+            remote_bind,
+            remote_port,
+            target_host: Hostname::new(target_host)?,
+            target_port,
+        })
+    }
+    /// Valida el destino y que el bind no exponga la LAN sin permiso.
+    fn validate(&self, allow_lan: bool) -> Result<(), DomainError> {
+        match self {
+            Self::Local {
+                bind,
+                target_host,
+                target_port,
+                ..
+            } => {
+                check_bind(*bind, allow_lan)?;
+                check_target(target_host.as_str(), *target_port)
+            }
+            Self::Remote {
+                remote_bind,
+                target_host,
+                target_port,
+                ..
+            } => {
+                if *remote_bind == RemoteBind::AllInterfaces && !allow_lan {
+                    return Err(DomainError::InvalidHost);
+                }
+                check_target(target_host.as_str(), *target_port)
+            }
+            Self::Dynamic { bind, .. } => check_bind(*bind, allow_lan),
+        }
+    }
+}
+
+fn check_bind(bind: BindAddress, allow_lan: bool) -> Result<(), DomainError> {
+    if !bind.is_loopback() && !allow_lan {
+        Err(DomainError::InvalidHost)
+    } else {
+        Ok(())
+    }
+}
+
+fn check_target(host: &str, port: Port) -> Result<(), DomainError> {
+    Hostname::new(host)?;
+    Port::new(port.get())?;
+    Ok(())
+}
+
+/// Túnel configurado para una sesión.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelSpec {
+    pub id: TunnelId,
+    pub session: SessionId,
+    pub name: String,
+    pub kind: TunnelKind,
+    pub allow_lan: bool,
+    pub auto_start: bool,
+}
+impl TunnelSpec {
+    /// Crea un túnel validando nombre, permiso de LAN y destino.
+    pub fn new(
+        id: TunnelId,
+        session: SessionId,
+        name: &str,
+        kind: TunnelKind,
+        allow_lan: bool,
+        auto_start: bool,
+    ) -> Result<Self, DomainError> {
+        let length = name.chars().count();
+        if length == 0 || length > 64 || name.trim() != name {
+            return Err(DomainError::EmptyName);
+        }
+        kind.validate(allow_lan)?;
+        Ok(Self {
+            id,
+            session,
+            name: name.to_owned(),
+            kind,
+            allow_lan,
+            auto_start,
+        })
+    }
+}
+
+/// Estado observable de un túnel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunnelStatus {
+    Starting,
+    Active,
+    Reconnecting,
+    Stopped,
+    Failed(TunnelFailure),
+}
+
+/// Motivo de fallo que se muestra al usuario, sin detalles sensibles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunnelFailure {
+    Connection,
+    InvalidKey,
+    InvalidPassword,
+    PortInUse,
+}
+
+/// Contadores acumulados de un túnel activo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TunnelStats {
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub connections: u32,
+}
+
+impl From<&TunnelError> for TunnelFailure {
+    fn from(error: &TunnelError) -> Self {
+        match error {
+            TunnelError::PortInUse | TunnelError::Bind => Self::PortInUse,
+            _ => Self::Connection,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         BindAddress, RemoteBind, TunnelError, TunnelFailure, TunnelId, TunnelKind, TunnelSpec,
     };
-    use crate::error::DomainError;
-    use crate::host::{Hostname, Port};
+    use crate::host::Port;
     use crate::session::SessionId;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    fn port() -> Port {
-        Port::new(8080).expect("puerto válido")
-    }
-
-    fn local_kind(bind: BindAddress) -> TunnelKind {
-        TunnelKind::local(bind, port(), "example.com", Port::new(22).expect("puerto válido"))
-            .expect("destino válido")
-    }
-
-    fn spec(kind: TunnelKind, allow_lan: bool) -> Result<TunnelSpec, DomainError> {
-        TunnelSpec::new(
-            TunnelId::new(1),
-            SessionId::new(2),
-            "web",
-            kind,
-            allow_lan,
-            true,
-        )
-    }
-
     #[test]
-    fn should_accept_loopback_bind_when_lan_is_not_allowed() {
-        let tunnel = spec(local_kind(BindAddress::loopback()), false).expect("túnel válido");
-        assert_eq!(tunnel.id, TunnelId::new(1));
-        assert_eq!(tunnel.session, SessionId::new(2));
-        assert_eq!(tunnel.name, "web");
-        assert!(tunnel.auto_start);
-        assert!(!tunnel.allow_lan);
-    }
-
-    #[test]
-    fn should_reject_non_loopback_bind_when_lan_is_not_allowed() {
-        let bind = BindAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        assert!(spec(local_kind(bind), false).is_err());
-        assert!(spec(local_kind(bind), true).is_ok());
-    }
-
-    #[test]
-    fn should_reject_all_interfaces_remote_bind_when_lan_is_not_allowed() {
-        let remote = |remote_bind| {
-            TunnelKind::remote(remote_bind, port(), "example.com", Port::new(22).unwrap())
-                .expect("destino válido")
+    fn should_validate_bind_when_creating_spec() {
+        let spec = |bind, allow_lan| {
+            TunnelSpec::new(
+                TunnelId::new(1),
+                SessionId::new(2),
+                "web",
+                TunnelKind::local(bind, Port::default(), "example.com", Port::default())
+                    .expect("destino válido"),
+                allow_lan,
+                true,
+            )
         };
-        assert!(spec(remote(RemoteBind::AllInterfaces), false).is_err());
-        assert!(spec(remote(RemoteBind::AllInterfaces), true).is_ok());
-        assert!(spec(remote(RemoteBind::Localhost), false).is_ok());
+        let tunnel = spec(BindAddress::loopback(), false).expect("túnel válido");
+        assert_eq!(
+            (tunnel.id, tunnel.session, tunnel.name.as_str()),
+            (TunnelId::new(1), SessionId::new(2), "web")
+        );
+        assert!(tunnel.auto_start && !tunnel.allow_lan);
+        assert!(BindAddress::new(IpAddr::V6(Ipv6Addr::LOCALHOST)).is_loopback());
+        let lan = BindAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        assert!(!lan.is_loopback());
+        assert!(spec(lan, false).is_err() && spec(lan, true).is_ok());
+        let remote = |remote_bind, allow_lan| {
+            TunnelSpec::new(
+                TunnelId::new(1),
+                SessionId::new(2),
+                "web",
+                TunnelKind::remote(remote_bind, Port::default(), "example.com", Port::default())
+                    .expect("destino válido"),
+                allow_lan,
+                true,
+            )
+        };
+        assert!(remote(RemoteBind::AllInterfaces, false).is_err());
+        assert!(remote(RemoteBind::AllInterfaces, true).is_ok());
+        assert!(remote(RemoteBind::Localhost, false).is_ok());
         assert_eq!(RemoteBind::Localhost.as_str(), "localhost");
         assert_eq!(RemoteBind::AllInterfaces.as_str(), "");
     }
 
     #[test]
-    fn should_reject_invalid_name_when_creating_spec() {
-        let long = "a".repeat(65);
-        for name in ["", " web", "web ", long.as_str()] {
-            assert!(TunnelSpec::new(
+    fn should_validate_name_and_target_when_creating_spec() {
+        let local = TunnelKind::local(
+            BindAddress::loopback(),
+            Port::default(),
+            "example.com",
+            Port::default(),
+        )
+        .expect("destino válido");
+        let spec = |name| {
+            TunnelSpec::new(
                 TunnelId::new(1),
                 SessionId::new(2),
                 name,
-                local_kind(BindAddress::loopback()),
+                local.clone(),
                 false,
                 true,
             )
-            .is_err());
+        };
+        let long = "a".repeat(65);
+        for name in ["", " web", "web ", long.as_str()] {
+            assert!(spec(name).is_err());
         }
-        assert!(spec(local_kind(BindAddress::loopback()), false).is_ok());
-    }
-
-    #[test]
-    fn should_reject_target_with_spaces_when_creating_kind() {
-        assert!(TunnelKind::local(
-            BindAddress::loopback(),
-            port(),
-            "bad host",
-            Port::new(22).expect("puerto válido"),
-        )
-        .is_err());
-        assert!(Hostname::new("example.com").is_ok());
-    }
-
-    #[test]
-    fn should_detect_ipv6_loopback_when_checking_bind_address() {
-        assert!(BindAddress::loopback().is_loopback());
-        assert!(BindAddress::new(IpAddr::V6(Ipv6Addr::LOCALHOST)).is_loopback());
-        assert!(!BindAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED)).is_loopback());
+        assert!(
+            TunnelKind::local(
+                BindAddress::loopback(),
+                Port::default(),
+                "bad host",
+                Port::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]

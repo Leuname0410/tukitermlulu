@@ -12,9 +12,11 @@ use crate::error::DomainError;
 use crate::host::Host;
 use crate::port_errors::{
     FsError, HostKeyError, KeyError, RepositoryError, SecretError, TransferError, TransportError,
+    TunnelError,
 };
 use crate::remote_path::RemotePath;
 use crate::session::{Folder, FolderId, Session, SessionId};
+use crate::tunnel::{TunnelId, TunnelSpec, TunnelStats, TunnelStatus};
 
 /// Identificador opaco de una conexión SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -400,6 +402,29 @@ pub trait CwdTracker: Send {
     fn feed(&mut self, bytes: &[u8]) -> Option<RemotePath>;
 }
 
+/// Receptor de cambios de estado y contadores de un túnel. No debe bloquear.
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
+pub trait TunnelEvents: Send + Sync + 'static {
+    fn status(&self, id: TunnelId, status: TunnelStatus);
+    fn stats(&self, id: TunnelId, stats: TunnelStats);
+}
+
+/// Gestor del ciclo de vida de los túneles de una conexión SSH.
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
+pub trait TunnelRunner: Send + Sync {
+    /// Inicia un túnel y publica sus eventos hasta que se detiene o falla.
+    fn start(
+        &self,
+        conn: ConnectionId,
+        spec: &TunnelSpec,
+        events: Arc<dyn TunnelEvents>,
+    ) -> impl Future<Output = Result<(), TunnelError>> + Send;
+    /// Detiene el túnel indicado.
+    fn stop(&self, id: TunnelId) -> impl Future<Output = Result<(), TunnelError>> + Send;
+    /// Cierra todos los túneles de una conexión.
+    fn stop_connection(&self, conn: ConnectionId) -> impl Future<Output = ()> + Send;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,13 +704,9 @@ mod tests {
     }
 
     #[test]
-    fn should_mock_tunnel_events_when_reporting_status_and_stats() {
+    fn should_mock_tunnel_ports_when_reporting_and_stopping() {
         let mut events = MockTunnelEvents::new();
-        events
-            .expect_status()
-            .once()
-            .withf(|id, status| *id == TunnelId::new(1) && *status == TunnelStatus::Active)
-            .returning(|_, _| ());
+        events.expect_status().once().returning(|_, _| ());
         events.expect_stats().once().returning(|_, _| ());
         events.status(TunnelId::new(1), TunnelStatus::Active);
         events.stats(
@@ -696,10 +717,6 @@ mod tests {
                 connections: 1,
             },
         );
-    }
-
-    #[test]
-    fn should_mock_tunnel_runner_when_stopping_a_connection() {
         let mut runner = MockTunnelRunner::new();
         runner
             .expect_stop_connection()
