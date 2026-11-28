@@ -16,7 +16,7 @@ export const UI_MODULE = {
 
 /** Añade el código estable al mensaje visible, cuando lo hay. */
 export function withCode(message: string, code?: number): string {
-  return code === undefined ? message : `${message} (Error ${code})`;
+  return code === undefined ? message : `Error ${code} · ${message}`;
 }
 
 /** Texto visible de un error: con código si es del backend, mensaje o fallback en caso contrario. */

@@ -8,7 +8,7 @@ import {
   type SessionDto,
   type SessionInput,
 } from "../lib/api";
-import { errorText } from "../lib/errorText";
+import { ErrorMessage } from "../lib/ErrorMessage";
 
 export interface SessionFormProps {
   initial?: SessionDto;
@@ -100,7 +100,7 @@ export function SessionForm(props: SessionFormProps): JSX.Element {
         void handleSubmit(event);
       }}
     >
-      {error !== null && <p role="alert">{errorText(error, "No se pudo guardar la sesión")}</p>}
+      {error !== null && <ErrorMessage message={error.message} code={error.code} />}
       <label>
         Nombre
         <input value={name} onChange={(event) => setName(event.target.value)} />

@@ -21,6 +21,14 @@ const FAILURE_TEXT: Record<TunnelFailure, string> = {
   port_in_use: "Puerto local en uso",
 };
 
+/** Códigos de `core::tunnel` (ADR-008), en el mismo orden que `TunnelFailure`. */
+const FAILURE_CODE: Record<TunnelFailure, number> = {
+  connection: 10801,
+  invalid_key: 10802,
+  invalid_password: 10803,
+  port_in_use: 10804,
+};
+
 export function defaultTunnelInput(kind: TunnelKind, sessionId: number): TunnelFormValues {
   return {
     sessionId,
@@ -99,6 +107,11 @@ export function validateTunnelInput(values: TunnelFormValues): string | null {
 
 export function tunnelFailureText(failure: TunnelFailure): string {
   return FAILURE_TEXT[failure];
+}
+
+/** Código estable de un fallo, para cuando el DTO todavía no lo trae. */
+export function tunnelFailureCode(failure: TunnelFailure): number {
+  return FAILURE_CODE[failure];
 }
 
 export function tunnelSummary(

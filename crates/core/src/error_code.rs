@@ -145,6 +145,7 @@ pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
         FsError, HostKeyError, KeyError, RepositoryError, SecretError, TransportError,
         TransferError, TunnelError,
     };
+    use crate::tunnel::TunnelFailure;
 
     vec![
         (DomainError::InvalidPort.code(), "Puerto fuera de rango"),
@@ -194,6 +195,10 @@ pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
         (TunnelError::Rejected.code(), "Servidor rechazó el reenvío"),
         (TunnelError::NotFound.code(), "Túnel no encontrado"),
         (TunnelError::Io.code(), "E/S del túnel fallida"),
+        (TunnelFailure::Connection.code(), "No se pudo conectar al servidor"),
+        (TunnelFailure::InvalidKey.code(), "Llave inválida"),
+        (TunnelFailure::InvalidPassword.code(), "Contraseña incorrecta"),
+        (TunnelFailure::PortInUse.code(), "Puerto local en uso"),
         (SFTP_OPEN_SESSION, "No se pudo abrir el subsistema SFTP"),
         (SFTP_SHORT_READ, "Lectura remota corta antes del total anunciado"),
         (SFTP_STATUS, "Error de estado del servidor SFTP"),

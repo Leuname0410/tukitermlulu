@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use tuki_application::tunnel_policy::TunnelPrompt;
 use tuki_core::error::DomainError;
+use tuki_core::error_code::ErrorCoded;
 use tuki_core::host::Port;
 use tuki_core::session::SessionId;
 use tuki_core::tunnel::{
@@ -34,6 +35,8 @@ pub(crate) struct TunnelDto {
     auto_start: bool,
     pub(crate) status: &'static str,
     failure: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure_code: Option<u32>,
     pub(crate) bytes_in: u64,
     bytes_out: u64,
     connections: u32,
@@ -248,12 +251,16 @@ pub(crate) fn to_dto(spec: &TunnelSpec, live: LiveState) -> TunnelDto {
                 None,
             ),
         };
-    let (status, failure) = match live.status {
-        TunnelStatus::Starting => ("starting", None),
-        TunnelStatus::Active => ("active", None),
-        TunnelStatus::Reconnecting => ("reconnecting", None),
-        TunnelStatus::Stopped => ("stopped", None),
-        TunnelStatus::Failed(value) => ("failed", Some(failure_str(value))),
+    let (status, failure, failure_code) = match live.status {
+        TunnelStatus::Starting => ("starting", None, None),
+        TunnelStatus::Active => ("active", None, None),
+        TunnelStatus::Reconnecting => ("reconnecting", None, None),
+        TunnelStatus::Stopped => ("stopped", None, None),
+        TunnelStatus::Failed(value) => (
+            "failed",
+            Some(failure_str(value)),
+            Some(value.code().value()),
+        ),
     };
     TunnelDto {
         id: spec.id.get(),
@@ -270,6 +277,7 @@ pub(crate) fn to_dto(spec: &TunnelSpec, live: LiveState) -> TunnelDto {
         auto_start: spec.auto_start,
         status,
         failure,
+        failure_code,
         bytes_in: live.stats.bytes_in,
         bytes_out: live.stats.bytes_out,
         connections: live.stats.connections,

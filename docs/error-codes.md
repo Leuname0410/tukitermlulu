@@ -51,6 +51,10 @@ Generado por `error_codes_table_is_current`. No editar a mano.
 | 10433 | core::port_errors | Servidor rechazó el reenvío |
 | 10434 | core::port_errors | Túnel no encontrado |
 | 10435 | core::port_errors | E/S del túnel fallida |
+| 10801 | core::tunnel | No se pudo conectar al servidor |
+| 10802 | core::tunnel | Llave inválida |
+| 10803 | core::tunnel | Contraseña incorrecta |
+| 10804 | core::tunnel | Puerto local en uso |
 | 20501 | application::establish_connection | La llave del host cambió |
 | 20506 | application::establish_connection | Falló el cierre de la conexión |
 | 30601 | adapters::secret_store | Almacén de credenciales no disponible |

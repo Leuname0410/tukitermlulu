@@ -3,6 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 
 use crate::error::DomainError;
+use crate::error_code::{ErrorCode, ErrorCoded, ErrorModule};
 use crate::host::{Hostname, Port};
 use crate::port_errors::TunnelError;
 use crate::session::SessionId;
@@ -180,6 +181,17 @@ pub enum TunnelFailure {
     InvalidKey,
     InvalidPassword,
     PortInUse,
+}
+
+impl ErrorCoded for TunnelFailure {
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::Connection => ErrorCode::new(ErrorModule::CoreTunnel, 1),
+            Self::InvalidKey => ErrorCode::new(ErrorModule::CoreTunnel, 2),
+            Self::InvalidPassword => ErrorCode::new(ErrorModule::CoreTunnel, 3),
+            Self::PortInUse => ErrorCode::new(ErrorModule::CoreTunnel, 4),
+        }
+    }
 }
 
 /// Contadores acumulados de un túnel activo.

@@ -134,6 +134,7 @@ export interface TunnelDto {
   autoStart: boolean;
   status: TunnelStatus;
   failure?: TunnelFailure;
+  failureCode?: number;
   bytesIn: number;
   bytesOut: number;
   connections: number;
@@ -394,6 +395,7 @@ function readTunnelFailure(value: unknown): TunnelFailure {
 function parseTunnel(value: unknown): TunnelDto {
   const tunnel = asRecord(value);
   const failure = readOptionalStringField(tunnel.failure, "failure");
+  const failureCode = readOptionalNumberField(tunnel.failureCode, "failureCode");
   return {
     id: readNumber(tunnel.id, "id"),
     sessionId: readNumber(tunnel.sessionId, "sessionId"),
@@ -409,6 +411,7 @@ function parseTunnel(value: unknown): TunnelDto {
     autoStart: readBoolean(tunnel.autoStart, "autoStart"),
     status: readTunnelStatus(tunnel.status),
     ...(failure === undefined ? {} : { failure: readTunnelFailure(failure) }),
+    ...(failureCode === undefined ? {} : { failureCode }),
     bytesIn: readNumber(tunnel.bytesIn, "bytesIn"),
     bytesOut: readNumber(tunnel.bytesOut, "bytesOut"),
     connections: readNumber(tunnel.connections, "connections"),
