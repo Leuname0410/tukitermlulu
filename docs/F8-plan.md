@@ -26,9 +26,9 @@ Hay dos diálogos que no son errores y se mantienen, porque ya existen y protege
 | T-40b | `RusshTunnelRunner`, túnel **local**: `TcpListener` + `direct-tcpip` + `copy_bidirectional` por conexión, parada limpia y contadores. Integración: túnel a `127.0.0.1:22` del contenedor que lee el banner `SSH-2.0` | adapters | T-40a |
 | T-40c | Túnel **remoto**: `tcpip-forward` + enrutado de `forwarded-tcpip` desde el `Handler`, rechazando lo no registrado. Integración: `nc` dentro del contenedor → eco local | adapters | T-40b |
 | T-40d | Túnel **dinámico**: SOCKS5 mínimo (sin auth, solo CONNECT, IPv4/IPv6/dominio). Parser puro + integración | adapters | T-40b |
-| T-40e | `EstablishConnection` (connect + verificar huella + auth, extraído de `ConnectSession`, que pasa a usarlo) + `TunnelConnections`: conexión en segundo plano por sesión, compartida, con reconexión con backoff 1→30 s y cierre con el último túnel. Casos de uso `StartTunnel`/`StopTunnel`/`ListTunnels` | application | T-40c, T-40d |
+| T-40e | `EstablishConnection` (connect + huella + auth, sin PTY; `ConnectSession` lo reutiliza) + política pura: backoff 1→30 s y clasificación de errores en Retry o `TunnelFailure` | application | T-40d |
 | T-40f | Persistencia: tabla `tunnels` (SQLite v3) ligada a la sesión, con `auto_start` y borrado en cascada | core + adapters | T-40a |
-| T-40g | Desktop: comandos `tunnel_*` + evento `tunnels` (throttle de 500 ms) + `auto_start` al abrir la app. Al evento solo llegan los errores de cara al usuario | desktop | T-40e, T-40f |
+| T-40g | Desktop: `TunnelManager` (conexión en segundo plano por sesión, compartida y con contador de túneles, bucle de reconexión con la política de T-40e y secretos solo en memoria) + comandos `tunnel_*` + evento `tunnels` (throttle de 500 ms) + `auto_start`. Si pasa de 5 archivos, se parte en g1 (manager) y g2 (comandos) | desktop | T-40e, T-40f |
 | T-40h | UI de un clic (vista "Túneles": lista, interruptor ON/OFF, punto de estado y formulario corto) | ui | T-40g |
 
 ## Regla de logs (humano, 2026-11-27; obligatoria desde F8)
