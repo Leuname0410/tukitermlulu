@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Notify;
+use tracing::{info, warn};
 use tuki_application::transfer_queue::{
     TransferId, TransferJob, TransferKind, TransferQueue, TransferState, local_download_target,
 };
@@ -38,7 +39,13 @@ pub(crate) trait TransferEvents: Send + Sync {
 
 impl TransferEvents for AppHandle {
     fn emit(&self, jobs: &[TransferDto]) {
-        let _ = Emitter::emit(self, "transfers", jobs.to_vec());
+        if let Err(error) = Emitter::emit(self, "transfers", jobs.to_vec()) {
+            warn!(
+                event = "transfer",
+                operation = "emit_transfers",
+                kind = ?error
+            );
+        }
     }
 }
 
@@ -197,6 +204,36 @@ pub(crate) async fn transfer_worker<F: FileTransfer + 'static>(
         let result = run_transfer(&fs, &job, &progress).await;
         let jobs = {
             let mut queue = lock_queue(&transfers);
+            match &result {
+                Ok(bytes) => {
+                    info!(
+                        event = "transfer",
+                        operation = "run_transfer",
+                        transfer = job.id.get(),
+                        connection = job.conn.get(),
+                        bytes,
+                        result = "ok"
+                    );
+                }
+                Err(TransferError::Cancelled) => {
+                    info!(
+                        event = "transfer",
+                        operation = "run_transfer",
+                        transfer = job.id.get(),
+                        connection = job.conn.get(),
+                        result = "cancelled"
+                    );
+                }
+                Err(error) => {
+                    warn!(
+                        event = "transfer",
+                        operation = "run_transfer",
+                        transfer = job.id.get(),
+                        connection = job.conn.get(),
+                        kind = ?error
+                    );
+                }
+            };
             queue.finish(job.id, result);
             snapshot(&queue)
         };
@@ -208,12 +245,26 @@ pub(crate) async fn transfer_worker<F: FileTransfer + 'static>(
 async fn ensure_local_dir(path: &str) -> Result<(), CommandError> {
     match tokio::fs::metadata(path).await {
         Ok(metadata) if metadata.is_dir() => Ok(()),
-        Ok(_) => Err(CommandError::invalid_input(
-            "local directory must be a directory",
-        )),
-        Err(_) => Err(CommandError::invalid_input(
-            "local directory is not accessible",
-        )),
+        Ok(_) => {
+            warn!(
+                event = "transfer",
+                operation = "ensure_local_dir",
+                result = "not_directory"
+            );
+            Err(CommandError::invalid_input(
+                "local directory must be a directory",
+            ))
+        }
+        Err(error) => {
+            warn!(
+                event = "transfer",
+                operation = "ensure_local_dir",
+                kind = ?error.kind()
+            );
+            Err(CommandError::invalid_input(
+                "local directory is not accessible",
+            ))
+        }
     }
 }
 
@@ -221,8 +272,22 @@ async fn ensure_local_dir(path: &str) -> Result<(), CommandError> {
 async fn ensure_local_file(path: &str) -> Result<(), CommandError> {
     match tokio::fs::metadata(path).await {
         Ok(metadata) if metadata.is_file() => Ok(()),
-        Ok(_) => Err(CommandError::invalid_input("local path must be a file")),
-        Err(_) => Err(CommandError::invalid_input("local file is not accessible")),
+        Ok(_) => {
+            warn!(
+                event = "transfer",
+                operation = "ensure_local_file",
+                result = "not_file"
+            );
+            Err(CommandError::invalid_input("local path must be a file"))
+        }
+        Err(error) => {
+            warn!(
+                event = "transfer",
+                operation = "ensure_local_file",
+                kind = ?error.kind()
+            );
+            Err(CommandError::invalid_input("local file is not accessible"))
+        }
     }
 }
 

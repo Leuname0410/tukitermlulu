@@ -48,13 +48,13 @@ struct RedactingVisitor<'writer> {
 impl RedactingVisitor<'_> {
     fn write_field(&mut self, name: &str, value: &dyn fmt::Display) {
         if !self.first {
-            let _ = write!(self.writer, " ");
+            let _ = write!(self.writer, " "); // log-exempt: formatter cannot log its own failure
         }
         self.first = false;
         if is_sensitive(name) {
-            let _ = write!(self.writer, "{name}=[REDACTED]");
+            let _ = write!(self.writer, "{name}=[REDACTED]"); // log-exempt: formatter cannot log its own failure
         } else {
-            let _ = write!(self.writer, "{name}={value}");
+            let _ = write!(self.writer, "{name}={value}"); // log-exempt: formatter cannot log its own failure
         }
     }
 }
@@ -80,7 +80,10 @@ pub(crate) fn init(log_dir: &Path) -> Result<WorkerGuard, io::Error> {
         .build(log_dir)
         .map_err(io::Error::other)?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = EnvFilter::try_from_env("TUKI_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_from_env("TUKI_LOG").unwrap_or_else(|error| {
+        eprintln!("tukitermlulu: invalid TUKI_LOG, falling back to info: {error}"); // log-exempt: logger not initialized
+        EnvFilter::new("info")
+    });
     let file_layer = tracing_subscriber::fmt::layer()
         .fmt_fields(RedactingFields)
         .with_ansi(false)

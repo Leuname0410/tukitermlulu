@@ -49,7 +49,14 @@ fn latest_log(log_dir: &Path) -> io::Result<Option<PathBuf>> {
     let entries = match fs::read_dir(log_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) => {
+            tracing::error!(
+                event = "diagnostics",
+                operation = "read_log_dir",
+                kind = ?error.kind()
+            );
+            return Err(error);
+        }
     };
     let mut latest: Option<(SystemTime, PathBuf)> = None;
     for entry in entries {
@@ -77,11 +84,26 @@ fn read_last_lines(path: &Path, max_lines: usize) -> io::Result<VecDeque<String>
     if max_lines == 0 {
         return Ok(lines);
     }
-    for line in BufReader::new(File::open(path)?).lines() {
+    let file = File::open(path).map_err(|error| {
+        tracing::error!(
+            event = "diagnostics",
+            operation = "open_log_file",
+            kind = ?error.kind()
+        );
+        error
+    })?;
+    for line in BufReader::new(file).lines() {
         if lines.len() == max_lines {
             lines.pop_front();
         }
-        lines.push_back(line?);
+        lines.push_back(line.map_err(|error| {
+            tracing::error!(
+                event = "diagnostics",
+                operation = "read_log_line",
+                kind = ?error.kind()
+            );
+            error
+        })?);
     }
     Ok(lines)
 }
@@ -174,10 +196,14 @@ fn write_unique(dir: &Path, stamp: &str, report: &str) -> io::Result<PathBuf> {
 #[tauri::command]
 pub(crate) async fn export_diagnostics(app: AppHandle) -> Res<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let log_dir = app
-            .path()
-            .app_log_dir()
-            .map_err(|_| CommandError::new("io", "No se pudo resolver la carpeta de logs"))?;
+        let log_dir = app.path().app_log_dir().map_err(|error| {
+            tracing::error!(
+                event = "diagnostics",
+                operation = "resolve_log_dir",
+                kind = ?error
+            );
+            CommandError::new("io", "No se pudo resolver la carpeta de logs")
+        })?;
         let report = build_report(
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
@@ -185,19 +211,51 @@ pub(crate) async fn export_diagnostics(app: AppHandle) -> Res<String> {
             &log_dir,
             MAX_LOG_LINES,
         )
-        .map_err(|_| CommandError::new("io", "No se pudo leer el log de la aplicación"))?;
-        let downloads = downloads_dir(app.clone())
-            .map_err(|_| CommandError::new("io", "No se pudo resolver la carpeta de Descargas"))?;
+        .map_err(|error| {
+            tracing::error!(
+                event = "diagnostics",
+                operation = "build_report",
+                kind = ?error.kind()
+            );
+            CommandError::new("io", "No se pudo leer el log de la aplicación")
+        })?;
+        let downloads = downloads_dir(app.clone()).map_err(|error| {
+            tracing::error!(
+                event = "diagnostics",
+                operation = "resolve_downloads_dir",
+                kind = error.kind
+            );
+            CommandError::new("io", "No se pudo resolver la carpeta de Descargas")
+        })?;
         let written = write_unique(
             Path::new(&downloads),
             &timestamp(SystemTime::now()),
             &report,
         )
-        .map_err(|_| CommandError::new("io", "No se pudo escribir el diagnóstico en Descargas"))?;
+        .map_err(|error| {
+            tracing::error!(
+                event = "diagnostics",
+                operation = "write_diagnostic",
+                kind = ?error.kind()
+            );
+            CommandError::new("io", "No se pudo escribir el diagnóstico en Descargas")
+        })?;
+        tracing::info!(
+            event = "diagnostics",
+            operation = "export_diagnostics",
+            result = "ok"
+        );
         Ok(written.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|_| CommandError::new("io", "No se pudo completar la exportación del diagnóstico"))?
+    .map_err(|error| {
+        tracing::error!(
+            event = "diagnostics",
+            operation = "export_diagnostics",
+            kind = ?error
+        );
+        CommandError::new("io", "No se pudo completar la exportación del diagnóstico")
+    })?
 }
 
 #[cfg(test)]

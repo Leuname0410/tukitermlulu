@@ -725,8 +725,8 @@ mod tests {
         async fn connect(&self, host: &Host) -> Result<Connected, TransportError> {
             if host.hostname.as_str() == "slow.example.com" {
                 let gate = self.gate.lock().await.take();
-                let _ = self.entered.send(());
-                if let Some(receiver) = gate { let _ = receiver.await; }
+                let _ = self.entered.send(()); // log-exempt: test signal
+                if let Some(receiver) = gate { let _ = receiver.await; } // log-exempt: test signal
             }
             self.inner.connect(host).await
         }
@@ -777,7 +777,7 @@ mod tests {
 
     struct FakeEvents { tx: mpsc::UnboundedSender<(TunnelId, TunnelStatus)> }
     impl TunnelEvents for FakeEvents {
-        fn status(&self, id: TunnelId, status: TunnelStatus) { let _ = self.tx.send((id, status)); }
+        fn status(&self, id: TunnelId, status: TunnelStatus) { let _ = self.tx.send((id, status)); } // log-exempt: test channel receiver may be dropped
         fn stats(&self, _: TunnelId, _: TunnelStats) {}
     }
 
@@ -883,7 +883,7 @@ mod tests {
         let waiting = { let m = Arc::clone(&manager); tokio::spawn(async move { m.start(spec(1, &slow), slow, input(Some("pw"), None, None)).await }) };
         tokio::time::timeout(Duration::from_millis(500), entered_rx.recv()).await.unwrap().unwrap();
         assert!(tokio::time::timeout(Duration::from_millis(200), manager.stop(TunnelId::new(2))).await.is_ok(), "el stop de otra sesión no debe esperar a la red");
-        let _ = release.send(());
+        let _ = release.send(()); // log-exempt: test signal
         assert_eq!(tokio::time::timeout(Duration::from_millis(500), waiting).await.unwrap().unwrap(), StartOutcome::Started);
     }
 

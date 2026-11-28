@@ -20,10 +20,14 @@ fn sanitize_scope(scope: &str) -> String {
         .collect()
 }
 
-/// Redacta campos sensibles y recorta el mensaje sin partir un carácter UTF-8.
+/// Redacta campos sensibles, neutraliza controles y recorta sin partir UTF-8.
 fn sanitize_message(message: &str) -> String {
-    let truncated: String = message.chars().take(MAX_MESSAGE_CHARS).collect();
-    redact_line(&truncated)
+    let normalized: String = message
+        .chars()
+        .take(MAX_MESSAGE_CHARS)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    redact_line(&normalized)
 }
 
 /// Registra un error de la UI; el comando nunca falla y no expone secretos.
@@ -31,7 +35,12 @@ fn sanitize_message(message: &str) -> String {
 pub(crate) fn log_ui_error(scope: String, message: String) {
     let scope = sanitize_scope(&scope);
     let message = sanitize_message(&message);
-    tracing::warn!(event = "ui_error", scope, message);
+    tracing::warn!(
+        event = "ui_error",
+        operation = "log_ui_error",
+        scope,
+        message
+    );
 }
 
 #[cfg(test)]
