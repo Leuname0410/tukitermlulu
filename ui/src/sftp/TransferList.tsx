@@ -3,6 +3,7 @@ import {
   cancelTransfer,
   clearTransfers,
   isCommandError,
+  logUiError,
   onTransfers,
   type TransferDto,
   type TransferState,
@@ -46,8 +47,8 @@ export function TransferList({ transfers, onError }: TransferListProps): JSX.Ele
         } else {
           unsubscribe();
         }
-      } catch {
-        // Sin webview Tauri no hay eventos de transferencia.
+      } catch (error) {
+        logUiError("transfers.subscribe", error);
       }
     })();
     return () => {
@@ -57,6 +58,7 @@ export function TransferList({ transfers, onError }: TransferListProps): JSX.Ele
   }, [transfers]);
 
   function report(cause: unknown): void {
+    logUiError("transfers.action", cause);
     onError?.(errorText(cause));
   }
 

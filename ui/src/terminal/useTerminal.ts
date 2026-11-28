@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
-import { terminalResize, terminalWrite } from "../lib/api";
+import { logUiError, terminalResize, terminalWrite } from "../lib/api";
 import { clipboardAction, detectPlatform, type Platform } from "./shortcuts";
 
 /** Fuente de bytes de salida del PTY; devuelve la función para desconectarse. */
@@ -39,8 +39,8 @@ export function useTerminal(
     }
     try {
       await navigator.clipboard.writeText(terminal.getSelection());
-    } catch {
-      // Un fallo del portapapeles no debe romper la terminal.
+    } catch (error) {
+      logUiError("terminal.copySelection", error);
     }
   }, []);
 
@@ -52,8 +52,8 @@ export function useTerminal(
     try {
       const text = await navigator.clipboard.readText();
       terminal.paste(text);
-    } catch {
-      // Un fallo del portapapeles no debe romper la terminal.
+    } catch (error) {
+      logUiError("terminal.pasteClipboard", error);
     }
   }, []);
 
@@ -86,7 +86,8 @@ export function useTerminal(
       });
       terminal.loadAddon(candidate);
       webglAddon = candidate;
-    } catch {
+    } catch (error) {
+      logUiError("terminal.webgl", error);
       candidate?.dispose();
       webglAddon = null;
     }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   enqueueUpload,
   isCommandError,
+  logUiError,
   onFileDrop,
   onTransfers,
   type FileDropEvent,
@@ -79,6 +80,7 @@ export function useFileDrop({
     let stopTransfers: (() => void) | undefined;
     let lastRefresh = 0;
 
+    let enqueueErrorLogged = false;
     const handleDrop = (event: FileDropEvent): void => {
       if (event.kind === "leave") {
         setDropActive(false);
@@ -94,6 +96,10 @@ export function useFileDrop({
           try {
             await enqueueUpload(latest.current.connectionId, path, latest.current.currentPath);
           } catch (cause) {
+            if (!enqueueErrorLogged) {
+              logUiError("sftp.enqueueUpload", cause);
+              enqueueErrorLogged = true;
+            }
             const message = messageFrom(cause);
             latest.current.onError(
               isFolder(message) ? "Las carpetas aún no se pueden subir" : message,
@@ -126,8 +132,8 @@ export function useFileDrop({
         }
         stopDrops = unsubscribeDrops;
         stopTransfers = unsubscribeTransfers;
-      } catch {
-        // Sin webview Tauri no hay eventos de arrastre; la UI sigue funcionando.
+      } catch (error) {
+        logUiError("sftp.subscribeFileDrop", error);
       }
     })();
 

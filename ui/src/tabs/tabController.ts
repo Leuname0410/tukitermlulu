@@ -3,6 +3,7 @@ import {
   connect as apiConnect,
   disconnect,
   isCommandError,
+  logUiError,
   type ConnectArgs,
   type TerminalHandlers,
 } from "../lib/api";
@@ -100,6 +101,7 @@ export function createTabController(
       connectionId = response.kind === "connected" ? response.connectionId : null;
       dispatch({ type: "resolved", id: tab.id, response });
     } catch (error: unknown) {
+      logUiError("tabs.connect", error);
       const commandError = isCommandError(error)
         ? error
         : { kind: "io", message: "Error inesperado" };
@@ -127,14 +129,14 @@ export function createTabController(
     if (connectionId !== null) {
       try {
         await disconnect(connectionId);
-      } catch {
-        // Un fallo al desconectar no impide cerrar la pestaña.
+      } catch (error) {
+        logUiError("tabs.disconnect", error);
       }
     }
     try {
       await closeTab(tab.id);
-    } catch {
-      // Un fallo al cerrar en el backend no impide cerrar la pestaña localmente.
+    } catch (error) {
+      logUiError("tabs.closeTab", error);
     }
     connectionId = null;
     sink = null;

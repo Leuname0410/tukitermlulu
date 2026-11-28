@@ -485,8 +485,8 @@ export async function connect(
   onCwd.onmessage = (message) => {
     try {
       handlers.onCwd?.(parseCwd(message));
-    } catch {
-      // Una carga inesperada se ignora sin romper la suscripción.
+    } catch (error) {
+      logUiError("terminal.onCwd", error);
     }
   };
 
@@ -689,8 +689,8 @@ export async function onTransfers(listener: (jobs: TransferDto[]) => void): Prom
   const unlisten = await listen<unknown>("transfers", (event) => {
     try {
       listener(parseTransferList(event.payload));
-    } catch {
-      // Una carga inesperada se ignora sin romper la suscripción.
+    } catch (error) {
+      logUiError("transfers.parse", error);
     }
   });
   return () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import type { EntryDto, TransferDto } from "../lib/api";
-import { isCommandError, onTransfers, sftpHome, sftpList } from "../lib/api";
+import { isCommandError, logUiError, onTransfers, sftpHome, sftpList } from "../lib/api";
 import { EntryMenu } from "./EntryMenu";
 import { formatSize, joinPath, parentPath, sortEntries, type SortKey } from "./sidebarModel";
 import { TransferList } from "./TransferList";
@@ -71,6 +71,7 @@ export function SftpSidebar({
         pathChangeRef.current?.(target);
       } catch (cause) {
         if (token === requestRef.current) {
+          logUiError("sftp.list", cause);
           setError(errorText(cause));
         }
       } finally {
@@ -114,8 +115,8 @@ export function SftpSidebar({
         } else {
           unsubscribe();
         }
-      } catch {
-        // Sin webview Tauri no hay eventos de transferencia.
+      } catch (error) {
+        logUiError("sftp.subscribeTransfers", error);
       }
     })();
     return () => {
@@ -140,6 +141,7 @@ export function SftpSidebar({
         await list(target, token);
       } catch (cause) {
         if (token === requestRef.current) {
+          logUiError("sftp.home", cause);
           setError(errorText(cause));
           setBusy(false);
         }
