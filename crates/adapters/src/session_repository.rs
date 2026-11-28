@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{ErrorCode, Params, Row, Statement, params};
 use tuki_core::auth::{AuthMethod, KeyRef};
+use tuki_core::error_code::{self, ErrorCoded};
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::port_errors::RepositoryError;
 use tuki_core::ports::{SessionRepository, TunnelRepository};
@@ -68,7 +69,10 @@ const UPSERT_TUNNEL: &str = "INSERT INTO tunnels (id, session_id, name, kind, bi
 /// Registra un error convertido sin exponer SQL ni valores de las filas.
 macro_rules! log_conversion {
     ($operation:literal, $error:expr, $result:expr) => {{
-        tracing::warn!(event = "repository", operation = $operation, error = ?$error);
+        tracing::warn!(
+            event = "repository", operation = $operation, error = ?$error,
+            code = %error_code::REPOSITORY_CONVERSION
+        );
         $result
     }};
 }
@@ -109,18 +113,27 @@ impl SqliteSessionRepository {
         let conn = Arc::clone(&self.conn);
         let result = tokio::task::spawn_blocking(move || {
             let guard = conn.lock().map_err(|error| {
-                tracing::error!(event = "repository", operation = "lock_connection", error = ?error);
+                tracing::error!(
+                    event = "repository", operation = "lock_connection", error = ?error,
+                    code = %RepositoryError::Io.code()
+                );
                 RepositoryError::Io
             })?;
             operation(&guard)
         })
         .await
         .map_err(|error| {
-            tracing::error!(event = "repository", operation = "spawn_blocking", error = ?error);
+            tracing::error!(
+                event = "repository", operation = "spawn_blocking", error = ?error,
+                code = %RepositoryError::Io.code()
+            );
             RepositoryError::Io
         })?;
         if let Err(ref error) = result {
-            tracing::warn!(event = "repository", operation = "run", result = ?error);
+            tracing::warn!(
+                event = "repository", operation = "run", result = ?error,
+                code = %error.code()
+            );
         } else {
             tracing::debug!(event = "repository", operation = "run", result = "ok");
         }
@@ -253,7 +266,7 @@ impl TunnelRepository for SqliteSessionRepository {
         self.run(|conn| next_id(conn, "tunnels").map(TunnelId::new))
             .await
             .inspect_err(|error| {
-                tracing::warn!(event = "repository", operation = "next_tunnel_id", result = ?error);
+                tracing::warn!(event = "repository", operation = "next_tunnel_id", result = ?error, code = %error.code());
             })
     }
 
@@ -276,7 +289,7 @@ impl TunnelRepository for SqliteSessionRepository {
         })
         .await
         .inspect_err(|error| {
-            tracing::warn!(event = "repository", operation = "list_tunnels", session = ?session, result = ?error);
+            tracing::warn!(event = "repository", operation = "list_tunnels", session = ?session, result = ?error, code = %error.code());
         })
     }
 
@@ -346,7 +359,7 @@ impl TunnelRepository for SqliteSessionRepository {
         })
         .await
         .inspect_err(|error| {
-            tracing::warn!(event = "repository", operation = "save_tunnel", tunnel = id, result = ?error);
+            tracing::warn!(event = "repository", operation = "save_tunnel", tunnel = id, result = ?error, code = %error.code());
         })
     }
 
@@ -364,7 +377,7 @@ impl TunnelRepository for SqliteSessionRepository {
         })
         .await
         .inspect_err(|error| {
-            tracing::warn!(event = "repository", operation = "delete_tunnel", tunnel = id.get(), result = ?error);
+            tracing::warn!(event = "repository", operation = "delete_tunnel", tunnel = id.get(), result = ?error, code = %error.code());
         })
     }
 }
@@ -408,7 +421,10 @@ fn map_db(error: rusqlite::Error) -> RepositoryError {
         Some(ErrorCode::ConstraintViolation) => RepositoryError::Conflict,
         _ => RepositoryError::Io,
     };
-    tracing::warn!(event = "repository", operation = "sqlite", result = ?result);
+    tracing::warn!(
+        event = "repository", operation = "sqlite", result = ?result,
+        code = %error_code::REPOSITORY_SQLITE
+    );
     result
 }
 
@@ -503,7 +519,7 @@ fn session_from_row(row: &Row<'_>) -> Result<Session, RepositoryError> {
 fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
     let raw_id: i64 = row.get(0).map_err(map_db)?;
     let id = id_from_db(raw_id).inspect_err(|&error| {
-        tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = raw_id, result = ?error);
+        tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = raw_id, result = ?error, code = %error.code());
     })?;
     let spec = (|| -> Result<TunnelSpec, RepositoryError> {
         let port_value =
@@ -584,7 +600,7 @@ fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
         .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))
     })();
     spec.inspect_err(|&error| {
-        tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = id, result = ?error);
+        tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = id, result = ?error, code = %error.code());
     })
 }
 

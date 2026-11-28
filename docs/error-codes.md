@@ -53,3 +53,19 @@ Generado por `error_codes_table_is_current`. No editar a mano.
 | 10435 | core::port_errors | E/S del túnel fallida |
 | 20501 | application::establish_connection | La llave del host cambió |
 | 20506 | application::establish_connection | Falló el cierre de la conexión |
+| 30601 | adapters::secret_store | Almacén de credenciales no disponible |
+| 30602 | adapters::secret_store | Fallo de E/S del almacén de credenciales |
+| 30701 | adapters::session_repository | Fallo de SQLite en el repositorio |
+| 30702 | adapters::session_repository | Fallo al validar una fila del repositorio |
+| 30801 | adapters::sftp | No se pudo abrir el subsistema SFTP |
+| 30802 | adapters::sftp | Lectura remota corta antes del total anunciado |
+| 30803 | adapters::sftp | Error de estado del servidor SFTP |
+| 31001 | adapters::ssh_transport | Timeout del handshake SSH |
+| 31002 | adapters::ssh_transport | Fallo del handshake SSH |
+| 31003 | adapters::ssh_transport | Huella del host inválida al conectar |
+| 31004 | adapters::ssh_transport | Fallo al abrir o configurar el PTY |
+| 31005 | adapters::ssh_transport | Fallo de E/S del transporte SSH |
+| 31006 | adapters::ssh_transport | Fallo al decodificar la llave de autenticación |
+| 31007 | adapters::ssh_transport | Fallo o rechazo del reenvío remoto |
+| 31101 | adapters::tunnel_runner | Fallo de negociación SOCKS5 |
+| 31102 | adapters::tunnel_runner | Fallo de E/S del socket del túnel |

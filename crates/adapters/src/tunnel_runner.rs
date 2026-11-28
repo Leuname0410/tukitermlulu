@@ -11,6 +11,7 @@ use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
+use tuki_core::error_code::{self, ErrorCoded};
 use tuki_core::port_errors::{TransportError, TunnelError};
 use tuki_core::ports::{ConnectionId, TunnelEvents, TunnelRunner};
 use tuki_core::tunnel::{
@@ -158,7 +159,8 @@ async fn serve(
                             event = "tunnel",
                             operation = "socks_negotiate",
                             tunnel = id.get(),
-                            result = "timeout"
+                            result = "timeout",
+                            code = %error_code::TUNNEL_SOCKS
                         );
                         ServeError::Socks(SocksError::Incomplete)
                     })??;
@@ -181,7 +183,8 @@ async fn serve(
                 if dynamic && let Err(write_error) = socks5::reject(&mut stream).await {
                     tracing::warn!(
                         event = "tunnel", operation = "socks_reply",
-                        tunnel = id.get(), result = ?write_error
+                        tunnel = id.get(), result = ?write_error,
+                        code = %TransportError::Io.code()
                     );
                 }
                 return Err(if dynamic {
@@ -201,7 +204,8 @@ async fn serve(
                     event = "tunnel",
                     operation = "copy",
                     tunnel = id.get(),
-                    result = ?error
+                    result = ?error,
+                    code = %error_code::TUNNEL_SOCKET_IO
                 );
                 ServeError::Transport(TransportError::Io)
             })
@@ -219,7 +223,7 @@ async fn serve(
             | Err(ServeError::SocksConnect(TransportError::NotConnected)) => {
                 tracing::warn!(
                     event = "tunnel", operation = "open_direct", tunnel = id.get(),
-                    result = "NotConnected"
+                    result = "NotConnected", code = %TransportError::NotConnected.code()
                 );
                 if !failed.swap(true, Ordering::SeqCst) {
                     events.status(id, TunnelStatus::Failed(TunnelFailure::Connection));
@@ -227,14 +231,15 @@ async fn serve(
             }
             Err(ServeError::SocksConnect(error)) => tracing::warn!(
                 event = "tunnel", operation = "socks_connect",
-                tunnel = id.get(), result = ?error
+                tunnel = id.get(), result = ?error, code = %error.code()
             ),
             Err(ServeError::Socks(error)) => tracing::warn!(
                 event = "tunnel", operation = "socks_connect",
-                tunnel = id.get(), result = ?error
+                tunnel = id.get(), result = ?error, code = %error_code::TUNNEL_SOCKS
             ),
             Err(ServeError::Transport(error)) => tracing::warn!(
-                event = "tunnel", operation = "open_direct", tunnel = id.get(), result = ?error
+                event = "tunnel", operation = "open_direct", tunnel = id.get(),
+                result = ?error, code = %error.code()
             ),
         },
     }
@@ -255,7 +260,8 @@ impl TunnelRunner for RusshTunnelRunner {
                 event = "tunnel",
                 operation = "start",
                 tunnel = spec.id.get(),
-                result = "already_running"
+                result = "already_running",
+                code = %TunnelError::Bind.code()
             );
             return Err(TunnelError::Bind);
         }
@@ -337,7 +343,8 @@ impl TunnelRunner for RusshTunnelRunner {
                     event = "tunnel",
                     operation = "start",
                     tunnel = spec.id.get(),
-                    result = "Io"
+                    result = "Io",
+                    code = %TunnelError::Io.code()
                 );
                 return Err(TunnelError::Io);
             }
@@ -350,14 +357,16 @@ impl TunnelRunner for RusshTunnelRunner {
                     operation = "bind",
                     tunnel = spec.id.get(),
                     port = bind_port.get(),
-                    result = "port_in_use"
+                    result = "port_in_use",
+                    code = %TunnelError::PortInUse.code()
                 );
                 return Err(TunnelError::PortInUse);
             }
             Err(error) => {
                 tracing::warn!(
                     event = "tunnel", operation = "bind", tunnel = spec.id.get(),
-                    port = bind_port.get(), result = ?error.kind()
+                    port = bind_port.get(), result = ?error.kind(),
+                    code = %error_code::TUNNEL_SOCKET_IO
                 );
                 return Err(TunnelError::Bind);
             }
@@ -398,7 +407,7 @@ impl TunnelRunner for RusshTunnelRunner {
                         Err(error) => {
                             tracing::warn!(
                                 event = "tunnel", operation = "accept", tunnel = id.get(),
-                                result = ?error
+                                result = ?error, code = %error_code::TUNNEL_SOCKET_IO
                             );
                             let (failures, should_fail) = accept_outcome(consecutive, false);
                             consecutive = failures;
@@ -442,7 +451,8 @@ impl TunnelRunner for RusshTunnelRunner {
                     event = "tunnel",
                     operation = "stop",
                     tunnel = id.get(),
-                    result = "NotFound"
+                    result = "NotFound",
+                    code = %TunnelError::NotFound.code()
                 );
                 TunnelError::NotFound
             })?
@@ -457,7 +467,8 @@ impl TunnelRunner for RusshTunnelRunner {
             && let Err(error) = task.await
         {
             tracing::warn!(
-                event = "tunnel", operation = "stop", tunnel = id.get(), result = ?error
+                event = "tunnel", operation = "stop", tunnel = id.get(), result = ?error,
+                code = %TunnelError::Io.code()
             );
         }
         flush(&running.stats, &running.events, id).await;
@@ -484,7 +495,7 @@ impl TunnelRunner for RusshTunnelRunner {
             if let Err(error) = self.stop(id).await {
                 tracing::warn!(
                     event = "tunnel", operation = "stop_connection", connection = conn.get(),
-                    tunnel = id.get(), result = ?error
+                    tunnel = id.get(), result = ?error, code = %error.code()
                 );
             }
         }

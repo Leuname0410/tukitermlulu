@@ -12,6 +12,7 @@ use russh::{Disconnect, Error as RusshError};
 use tokio::io::copy_bidirectional;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
+use tuki_core::error_code::{self, ErrorCoded};
 use tuki_core::host::Host;
 use tuki_core::port_errors::{TransportError, TunnelError};
 use tuki_core::ports::{
@@ -59,7 +60,8 @@ fn open_pty_failure(conn: ConnectionId, kind: &'static str) -> TransportError {
         event = "open_pty",
         operation = "open_pty",
         connection = conn.get(),
-        kind
+        kind,
+        code = %error_code::SSH_OPEN_PTY
     );
     TransportError::OpenPty
 }
@@ -133,7 +135,8 @@ async fn forward_connection(entry: ForwardEntry, mut channel: russh::ChannelStre
             }
             Err(error) => tracing::warn!(
                 event = "tunnel", operation = "forwarded", tunnel = entry.tunnel.get(),
-                result = ?error.kind()
+                result = ?error.kind(),
+                code = %TransportError::Io.code()
             ),
         },
     }
@@ -180,7 +183,8 @@ impl russh::client::Handler for FingerprintHandler {
                 event = "tunnel",
                 operation = "forwarded",
                 result = "unregistered",
-                port = connected_port
+                port = connected_port,
+                code = %TunnelError::Rejected.code()
             );
             reply
                 .reject(ChannelOpenFailure::AdministrativelyProhibited)
@@ -265,7 +269,8 @@ impl RusshTransport {
                 event = "tunnel",
                 operation,
                 connection = conn.get(),
-                result = "NotConnected"
+                result = "NotConnected",
+                code = %TransportError::NotConnected.code()
             );
         }
         connection
@@ -299,7 +304,8 @@ impl RusshTransport {
                     event = "tunnel",
                     operation = "open_direct",
                     connection = conn.get(),
-                    kind = russh_kind(&error)
+                    kind = russh_kind(&error),
+                    code = %error_code::SSH_IO
                 );
                 TransportError::Io
             })?;
@@ -328,7 +334,8 @@ impl RusshTransport {
                         event = "tunnel",
                         operation = "tcpip_forward",
                         tunnel,
-                        result = "invalid_port"
+                        result = "invalid_port",
+                        code = %error_code::SSH_FORWARD_REJECTED
                     );
                     stored.forwards.lock().await.unregister(bind, port);
                     return Err(TunnelError::Rejected);
@@ -349,7 +356,8 @@ impl RusshTransport {
                     event = "tunnel",
                     operation = "tcpip_forward",
                     tunnel,
-                    kind = russh_kind(&error)
+                    kind = russh_kind(&error),
+                    code = %error_code::SSH_FORWARD_REJECTED
                 );
                 stored.forwards.lock().await.unregister(bind, port);
                 Err(TunnelError::Rejected)
@@ -372,7 +380,8 @@ impl RusshTransport {
                 event = "tunnel",
                 operation = "cancel_tcpip_forward",
                 port,
-                kind = russh_kind(error)
+                kind = russh_kind(error),
+                code = %error_code::SSH_FORWARD_REJECTED
             );
         }
         stored.forwards.lock().await.unregister(bind, port);
@@ -405,7 +414,8 @@ impl RusshTransport {
                         event = "ssh",
                         operation = "open_subsystem",
                         connection = conn.get(),
-                        kind = russh_kind(&error)
+                        kind = russh_kind(&error),
+                        code = %error_code::SSH_IO
                     );
                     TransportError::Io
                 })?
@@ -418,7 +428,8 @@ impl RusshTransport {
                     event = "ssh",
                     operation = "open_subsystem",
                     connection = conn.get(),
-                    kind = russh_kind(&error)
+                    kind = russh_kind(&error),
+                    code = %error_code::SSH_IO
                 );
                 TransportError::Io
             })?;
@@ -455,14 +466,18 @@ impl SshTransport for RusshTransport {
             )
             .await
             .map_err(|error| {
-                tracing::warn!(event = "connect", operation = "handshake", kind = ?error);
+                tracing::warn!(
+                    event = "connect", operation = "handshake", kind = ?error,
+                    code = %error_code::SSH_HANDSHAKE_TIMEOUT
+                );
                 TransportError::Connect
             })?
             .map_err(|error| {
                 tracing::warn!(
                     event = "connect",
                     operation = "handshake",
-                    kind = russh_kind(&error)
+                    kind = russh_kind(&error),
+                    code = %error_code::SSH_HANDSHAKE
                 );
                 TransportError::Connect
             })?;
@@ -472,7 +487,10 @@ impl SshTransport for RusshTransport {
                 .take()
                 .ok_or(TransportError::Connect)?;
             let fingerprint = HostKeyFingerprint::new(&raw).map_err(|error| {
-                tracing::warn!(event = "connect", operation = "fingerprint", kind = ?error);
+                tracing::warn!(
+                    event = "connect", operation = "fingerprint", kind = ?error,
+                    code = %error_code::SSH_FINGERPRINT
+                );
                 TransportError::Connect
             })?;
             let id = ConnectionId::new(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
@@ -677,7 +695,8 @@ impl SshTransport for RusshTransport {
                         event = "ssh",
                         operation = "exec",
                         connection = conn.get(),
-                        kind = russh_kind(&error)
+                        kind = russh_kind(&error),
+                        code = %error_code::SSH_IO
                     );
                     TransportError::Io
                 })?
@@ -687,7 +706,8 @@ impl SshTransport for RusshTransport {
                 event = "ssh",
                 operation = "exec",
                 connection = conn.get(),
-                kind = russh_kind(&error)
+                kind = russh_kind(&error),
+                code = %error_code::SSH_IO
             );
             TransportError::Io
         })?;
@@ -716,7 +736,10 @@ impl SshTransport for RusshTransport {
         let result = tokio::time::timeout(Duration::from_secs(5), collect)
             .await
             .map_err(|error| {
-                tracing::warn!(event = "ssh", operation = "exec", connection = conn.get(), kind = ?error);
+                tracing::warn!(
+                    event = "ssh", operation = "exec", connection = conn.get(), kind = ?error,
+                    code = %error_code::SSH_IO
+                );
                 TransportError::Io
             });
         tracing::info!(
@@ -743,7 +766,8 @@ impl SshTransport for RusshTransport {
                 event = "pty",
                 operation = "write",
                 channel = channel.get(),
-                kind = russh_kind(&error)
+                kind = russh_kind(&error),
+                code = %error_code::SSH_IO
             );
             TransportError::Io
         });
@@ -774,7 +798,8 @@ impl SshTransport for RusshTransport {
                     event = "pty",
                     operation = "resize",
                     channel = channel.get(),
-                    kind = russh_kind(&error)
+                    kind = russh_kind(&error),
+                    code = %TransportError::Resize.code()
                 );
                 TransportError::Resize
             });
@@ -795,7 +820,8 @@ impl SshTransport for RusshTransport {
                     event = "close",
                     operation = "close",
                     connection = conn.get(),
-                    result = "NotConnected"
+                    result = "NotConnected",
+                    code = %TransportError::NotConnected.code()
                 );
                 TransportError::NotConnected
             })?
@@ -821,7 +847,8 @@ impl SshTransport for RusshTransport {
                     event = "pty",
                     operation = "close_pty",
                     connection = conn.get(),
-                    kind = russh_kind(&error)
+                    kind = russh_kind(&error),
+                    code = %error_code::SSH_IO
                 );
             }
         }
@@ -835,7 +862,8 @@ impl SshTransport for RusshTransport {
                 event = "ssh",
                 operation = "close",
                 connection = conn.get(),
-                kind = russh_kind(error)
+                kind = russh_kind(error),
+                code = %TransportError::Close.code()
             );
         }
         tracing::info!(
@@ -855,21 +883,28 @@ impl SshTransport for RusshTransport {
 async fn decode_key(key: PrivateKey) -> Result<russh::keys::PrivateKey, TransportError> {
     tokio::task::spawn_blocking(move || {
         let text = std::str::from_utf8(key.as_bytes()).map_err(|error| {
-            tracing::warn!(event = "ssh", operation = "decode_key", kind = ?error);
+            tracing::warn!(
+                event = "ssh", operation = "decode_key", kind = ?error,
+                code = %error_code::SSH_AUTH_DECODE
+            );
             TransportError::Authentication
         })?;
         russh::keys::decode_secret_key(text, None).map_err(|_| {
             tracing::warn!(
                 event = "ssh",
                 operation = "decode_key",
-                kind = "invalid_key"
+                kind = "invalid_key",
+                code = %error_code::SSH_AUTH_DECODE
             );
             TransportError::Authentication
         })
     })
     .await
     .map_err(|error| {
-        tracing::warn!(event = "ssh", operation = "decode_key", kind = ?error);
+        tracing::warn!(
+            event = "ssh", operation = "decode_key", kind = ?error,
+            code = %error_code::SSH_AUTH_DECODE
+        );
         TransportError::Authentication
     })?
 }

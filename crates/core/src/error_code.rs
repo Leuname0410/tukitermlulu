@@ -118,6 +118,25 @@ pub trait ErrorCoded {
     fn code(&self) -> ErrorCode;
 }
 
+/// Causas que los adaptadores colapsan en una variante genérica; conservan el origen real.
+pub const SFTP_OPEN_SESSION: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSftp, 1);
+pub const SFTP_SHORT_READ: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSftp, 2);
+pub const SFTP_STATUS: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSftp, 3);
+pub const KEYRING_UNAVAILABLE: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSecretStore, 1);
+pub const KEYRING_IO: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSecretStore, 2);
+pub const REPOSITORY_SQLITE: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSessionRepository, 1);
+pub const REPOSITORY_CONVERSION: ErrorCode =
+    ErrorCode::new(ErrorModule::AdaptersSessionRepository, 2);
+pub const SSH_HANDSHAKE_TIMEOUT: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 1);
+pub const SSH_HANDSHAKE: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 2);
+pub const SSH_FINGERPRINT: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 3);
+pub const SSH_OPEN_PTY: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 4);
+pub const SSH_IO: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 5);
+pub const SSH_AUTH_DECODE: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 6);
+pub const SSH_FORWARD_REJECTED: ErrorCode = ErrorCode::new(ErrorModule::AdaptersSshTransport, 7);
+pub const TUNNEL_SOCKS: ErrorCode = ErrorCode::new(ErrorModule::AdaptersTunnelRunner, 1);
+pub const TUNNEL_SOCKET_IO: ErrorCode = ErrorCode::new(ErrorModule::AdaptersTunnelRunner, 2);
+
 /// Un ejemplo de cada variante de error de `core`, con su causa en español.
 #[rustfmt::skip]
 pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
@@ -175,6 +194,22 @@ pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
         (TunnelError::Rejected.code(), "Servidor rechazó el reenvío"),
         (TunnelError::NotFound.code(), "Túnel no encontrado"),
         (TunnelError::Io.code(), "E/S del túnel fallida"),
+        (SFTP_OPEN_SESSION, "No se pudo abrir el subsistema SFTP"),
+        (SFTP_SHORT_READ, "Lectura remota corta antes del total anunciado"),
+        (SFTP_STATUS, "Error de estado del servidor SFTP"),
+        (KEYRING_UNAVAILABLE, "Almacén de credenciales no disponible"),
+        (KEYRING_IO, "Fallo de E/S del almacén de credenciales"),
+        (REPOSITORY_SQLITE, "Fallo de SQLite en el repositorio"),
+        (REPOSITORY_CONVERSION, "Fallo al validar una fila del repositorio"),
+        (SSH_HANDSHAKE_TIMEOUT, "Timeout del handshake SSH"),
+        (SSH_HANDSHAKE, "Fallo del handshake SSH"),
+        (SSH_FINGERPRINT, "Huella del host inválida al conectar"),
+        (SSH_OPEN_PTY, "Fallo al abrir o configurar el PTY"),
+        (SSH_IO, "Fallo de E/S del transporte SSH"),
+        (SSH_AUTH_DECODE, "Fallo al decodificar la llave de autenticación"),
+        (SSH_FORWARD_REJECTED, "Fallo o rechazo del reenvío remoto"),
+        (TUNNEL_SOCKS, "Fallo de negociación SOCKS5"),
+        (TUNNEL_SOCKET_IO, "Fallo de E/S del socket del túnel"),
     ]
 }
 

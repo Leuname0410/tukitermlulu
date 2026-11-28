@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use keyring::{Entry, Error};
 use tracing::warn;
+use tuki_core::error_code::{self, ErrorCoded};
 use tuki_core::port_errors::SecretError;
 use tuki_core::ports::{SecretKey, SecretStore, SecretString};
 use tuki_core::session::SessionId;
@@ -18,7 +19,10 @@ pub struct InMemorySecretStore {
 impl SecretStore for InMemorySecretStore {
     async fn get(&self, key: &SecretKey) -> Result<Option<SecretString>, SecretError> {
         let values = self.values.lock().map_err(|error| {
-            tracing::error!(event = "secret_store", operation = "in_memory_get", error = ?error);
+            tracing::error!(
+                event = "secret_store", operation = "in_memory_get", error = ?error,
+                code = %SecretError::Io.code()
+            );
             SecretError::Io
         })?;
         tracing::debug!(
@@ -34,7 +38,10 @@ impl SecretStore for InMemorySecretStore {
 
     async fn set(&self, key: &SecretKey, value: &SecretString) -> Result<(), SecretError> {
         let mut values = self.values.lock().map_err(|error| {
-            tracing::error!(event = "secret_store", operation = "in_memory_set", error = ?error);
+            tracing::error!(
+                event = "secret_store", operation = "in_memory_set", error = ?error,
+                code = %SecretError::Io.code()
+            );
             SecretError::Io
         })?;
         values.insert(key.session, SecretString::new(value.expose()));
@@ -49,7 +56,10 @@ impl SecretStore for InMemorySecretStore {
 
     async fn delete(&self, key: &SecretKey) -> Result<(), SecretError> {
         let mut values = self.values.lock().map_err(|error| {
-            tracing::error!(event = "secret_store", operation = "in_memory_delete", error = ?error);
+            tracing::error!(
+                event = "secret_store", operation = "in_memory_delete", error = ?error,
+                code = %SecretError::Io.code()
+            );
             SecretError::Io
         })?;
         values.remove(&key.session);
@@ -102,10 +112,15 @@ fn keyring_kind(error: &Error) -> &'static str {
 
 /// Traduce y registra fallos del backend sin propagar detalles que puedan contener secretos.
 fn map_keyring_error(operation: &str, error: Error) -> SecretError {
+    let code = match &error {
+        Error::NoStorageAccess(_) | Error::PlatformFailure(_) => error_code::KEYRING_UNAVAILABLE,
+        _ => error_code::KEYRING_IO,
+    };
     warn!(
         event = "secret_store",
         operation,
-        kind = keyring_kind(&error)
+        kind = keyring_kind(&error),
+        code = %code
     );
     match error {
         Error::NoStorageAccess(_) | Error::PlatformFailure(_) => SecretError::Unavailable,
@@ -128,7 +143,10 @@ impl SecretStore for KeyringSecretStore {
         })
         .await
         .map_err(|error| {
-            tracing::error!(event = "secret_store", operation = "keyring_get", error = ?error);
+            tracing::error!(
+                event = "secret_store", operation = "keyring_get", error = ?error,
+                code = %SecretError::Io.code()
+            );
             SecretError::Io
         })?
         .inspect(|value| {
@@ -155,7 +173,10 @@ impl SecretStore for KeyringSecretStore {
         })
         .await
         .map_err(|error| {
-            tracing::error!(event = "secret_store", operation = "keyring_set", error = ?error);
+            tracing::error!(
+                event = "secret_store", operation = "keyring_set", error = ?error,
+                code = %SecretError::Io.code()
+            );
             SecretError::Io
         })?
         .inspect(|()| {
@@ -181,7 +202,10 @@ impl SecretStore for KeyringSecretStore {
         })
         .await
         .map_err(|error| {
-            tracing::error!(event = "secret_store", operation = "keyring_delete", error = ?error);
+            tracing::error!(
+                event = "secret_store", operation = "keyring_delete", error = ?error,
+                code = %SecretError::Io.code()
+            );
             SecretError::Io
         })?
         .inspect(|()| {

@@ -10,6 +10,7 @@ use russh_sftp::client::error::Error as SftpClientError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
+use tuki_core::error_code::{self, ErrorCoded};
 use tuki_core::port_errors::{FsError, TransferError};
 use tuki_core::ports::{
     CancelToken, ConnectionId, FileEntry, FileStat, FileTransfer, RemoteFileSystem,
@@ -47,6 +48,33 @@ fn sftp_kind(error: &SftpClientError) -> &'static str {
     }
 }
 
+/// Etiquetas fijas por `StatusCode`: nunca se loguea el mensaje del servidor (puede traer rutas).
+const SFTP_STATUS_KINDS: [&str; 9] = [
+    "status_0", "status_1", "status_2", "status_3", "status_4", "status_5", "status_6", "status_7",
+    "status_8",
+];
+
+/// Solo el código de estado SFTP, sin el mensaje del servidor.
+fn sftp_status_kind(error: &SftpClientError) -> &'static str {
+    match error {
+        SftpClientError::Status(status) => SFTP_STATUS_KINDS
+            .get(status.status_code as usize)
+            .copied()
+            .unwrap_or("status_unknown"),
+        _ => "protocol",
+    }
+}
+
+/// Registra el fallo al cerrar un `readdir`, conservando solo el código de estado.
+fn log_sftp_close_error(error: &SftpClientError) {
+    tracing::warn!(
+        event = "sftp",
+        operation = "close_readdir_handle",
+        kind = sftp_status_kind(error),
+        code = %error_code::SFTP_STATUS
+    );
+}
+
 #[derive(Clone)]
 struct CachedSession {
     session: Arc<RawSftpSession>,
@@ -82,19 +110,22 @@ impl RusshFileSystem {
             .map_err(|error| {
                 tracing::warn!(
                     event = "sftp", operation = "open_sftp_session", connection = conn.get(),
-                    kind = ?error
+                    kind = ?error, code = %error_code::SFTP_OPEN_SESSION
                 );
                 FsError::Operation
             })?;
         let mut session = RawSftpSession::new(channel.into_stream());
         session.init().await.map_err(|error| {
+            let kind = sftp_kind(&error);
+            let mapped = map_sftp_error(error);
             tracing::warn!(
                 event = "sftp",
                 operation = "init_session",
                 connection = conn.get(),
-                kind = sftp_kind(&error)
+                kind,
+                code = %mapped.code()
             );
-            map_sftp_error(error)
+            mapped
         })?;
         let mut read_len = TRANSFER_CHUNK as u32;
         let mut write_len = TRANSFER_CHUNK as u32;
@@ -112,7 +143,8 @@ impl RusshFileSystem {
                 event = "sftp",
                 operation = "limits",
                 connection = conn.get(),
-                kind = sftp_kind(&error)
+                kind = sftp_kind(&error),
+                code = %error_code::SFTP_STATUS
             ),
         }
         let session = Arc::new(session);
@@ -160,8 +192,12 @@ impl RusshFileSystem {
                 if channel_closed(&error) {
                     self.invalidate(conn, &session).await;
                 }
-                tracing::warn!(event = "sftp", operation, connection = conn.get(), kind);
-                Err(map_sftp_error(error))
+                let mapped = map_sftp_error(error);
+                tracing::warn!(
+                    event = "sftp", operation, connection = conn.get(), kind,
+                    code = %mapped.code()
+                );
+                Err(mapped)
             }
         };
         tracing::debug!(
@@ -191,7 +227,10 @@ impl RemoteFileSystem for RusshFileSystem {
                 let joined = path
                     .join(&name)
                     .inspect_err(|error| {
-                        tracing::debug!(event = "sftp", operation = "list_join", kind = ?error);
+                        tracing::debug!(
+                            event = "sftp", operation = "list_join", kind = ?error,
+                            code = %error.code()
+                        );
                     })
                     .ok()?;
                 Some(FileEntry {
@@ -276,7 +315,10 @@ impl RemoteFileSystem for RusshFileSystem {
             .filename
             .to_string();
         RemotePath::new(&name).map_err(|error| {
-            tracing::warn!(event = "sftp", operation = "home", connection = conn.get(), kind = ?error);
+            tracing::warn!(
+                event = "sftp", operation = "home", connection = conn.get(), kind = ?error,
+                code = %FsError::Operation.code()
+            );
             FsError::Operation
         })
     }
@@ -297,7 +339,7 @@ impl FileTransfer for RusshFileSystem {
             Err(error) => {
                 tracing::warn!(
                     event = "transfer", operation = "check_local", connection = conn.get(),
-                    kind = ?error.kind()
+                    kind = ?error.kind(), code = %TransferError::LocalIo.code()
                 );
                 return Err(TransferError::LocalIo);
             }
@@ -337,7 +379,7 @@ impl FileTransfer for RusshFileSystem {
             target.flush().await.map_err(|error| {
                 tracing::warn!(
                     event = "transfer", operation = "flush_part", connection = conn.get(),
-                    kind = ?error.kind()
+                    kind = ?error.kind(), code = %TransferError::LocalIo.code()
                 );
                 TransferError::LocalIo
             })?;
@@ -346,7 +388,7 @@ impl FileTransfer for RusshFileSystem {
             tokio::fs::rename(&part, local).await.map_err(|error| {
                 tracing::warn!(
                     event = "transfer", operation = "rename_part", connection = conn.get(),
-                    kind = ?error.kind()
+                    kind = ?error.kind(), code = %TransferError::LocalIo.code()
                 );
                 TransferError::LocalIo
             })?;
@@ -366,7 +408,8 @@ impl FileTransfer for RusshFileSystem {
                         operation = "close_handle",
                         connection = conn.get(),
                         direction = "download",
-                        result = result_label(&Err::<(), _>(&close_error))
+                        result = result_label(&Err::<(), _>(&close_error)),
+                        code = %close_error.code()
                     );
                 }
                 if let Err(remove_error) = tokio::fs::remove_file(&part).await {
@@ -375,7 +418,8 @@ impl FileTransfer for RusshFileSystem {
                         operation = "remove_part",
                         connection = conn.get(),
                         direction = "download",
-                        result = remove_error.to_string()
+                        result = remove_error.to_string(),
+                        code = %TransferError::LocalIo.code()
                     );
                 }
                 Err(error)
@@ -402,7 +446,7 @@ impl FileTransfer for RusshFileSystem {
         let metadata = tokio::fs::metadata(local).await.map_err(|error| {
             tracing::warn!(
                 event = "transfer", operation = "local_metadata", connection = conn.get(),
-                kind = ?error.kind()
+                kind = ?error.kind(), code = %TransferError::LocalIo.code()
             );
             if error.kind() == std::io::ErrorKind::NotFound {
                 TransferError::NotFound
@@ -426,7 +470,7 @@ impl FileTransfer for RusshFileSystem {
         let mut source = tokio::fs::File::open(local).await.map_err(|error| {
             tracing::warn!(
                 event = "transfer", operation = "open_local", connection = conn.get(),
-                kind = ?error.kind()
+                kind = ?error.kind(), code = %TransferError::LocalIo.code()
             );
             TransferError::LocalIo
         })?;
@@ -470,7 +514,8 @@ impl FileTransfer for RusshFileSystem {
                         operation = "close_handle",
                         connection = conn.get(),
                         direction = "upload",
-                        result = result_label(&Err::<(), _>(&close_error))
+                        result = result_label(&Err::<(), _>(&close_error)),
+                        code = %close_error.code()
                     );
                 }
                 let part_log = part.clone();
@@ -488,7 +533,8 @@ impl FileTransfer for RusshFileSystem {
                         operation = "remove_part",
                         connection = conn.get(),
                         direction = "upload",
-                        result = result_label(&Err::<(), _>(&remove_error))
+                        result = result_label(&Err::<(), _>(&remove_error)),
+                        code = %remove_error.code()
                     );
                 }
                 Err(error)
@@ -599,6 +645,7 @@ where
                 operation = "download",
                 result = "read_task_failed",
                 error = %error,
+                code = %TransferError::Remote.code()
             );
             TransferError::Remote
         })??;
@@ -617,6 +664,7 @@ where
                 operation = "download",
                 result = "remote_shrank",
                 offset = slot.offset,
+                code = %error_code::SFTP_SHORT_READ
             );
             drain_reads(&mut inflight).await;
             return Err(TransferError::Remote);
@@ -631,7 +679,8 @@ where
 
         target.write_all(&bytes).await.map_err(|error| {
             tracing::warn!(
-                event = "transfer", operation = "download_write", kind = ?error.kind()
+                event = "transfer", operation = "download_write", kind = ?error.kind(),
+                code = %TransferError::LocalIo.code()
             );
             TransferError::LocalIo
         })?;
@@ -662,7 +711,10 @@ async fn copy_upload(
     cancel: &CancelToken,
 ) -> Result<u64, TransferError> {
     let chunk_len = usize::try_from(write_len.max(1)).unwrap_or_else(|error| {
-        tracing::debug!(event = "transfer", operation = "upload_chunk", kind = ?error);
+        tracing::debug!(
+            event = "transfer", operation = "upload_chunk", kind = ?error,
+            code = %TransferError::Remote.code()
+        );
         TRANSFER_CHUNK
     });
     let mut inflight: VecDeque<WriteSlot> = VecDeque::with_capacity(TRANSFER_WINDOW);
@@ -680,7 +732,8 @@ async fn copy_upload(
             let mut buffer = vec![0_u8; chunk_len];
             let read = source.read(&mut buffer).await.map_err(|error| {
                 tracing::warn!(
-                    event = "transfer", operation = "upload_read", kind = ?error.kind()
+                    event = "transfer", operation = "upload_read", kind = ?error.kind(),
+                    code = %TransferError::LocalIo.code()
                 );
                 TransferError::LocalIo
             })?;
@@ -711,7 +764,10 @@ async fn copy_upload(
         slot.task
             .await
             .map_err(|error| {
-                tracing::warn!(event = "transfer", operation = "upload_write", kind = ?error);
+                tracing::warn!(
+                    event = "transfer", operation = "upload_write", kind = ?error,
+                    code = %TransferError::Remote.code()
+                );
                 TransferError::Remote
             })?
             .map_err(map_transfer_error)?;
@@ -733,7 +789,10 @@ async fn drain_reads(inflight: &mut VecDeque<ReadSlot>) {
         if let Err(error) = slot.task.await
             && !logged
         {
-            tracing::warn!(event = "sftp", operation = "drain_read", kind = ?error);
+            tracing::warn!(
+                event = "sftp", operation = "drain_read", kind = ?error,
+                code = %TransferError::Remote.code()
+            );
             logged = true;
         }
     }
@@ -745,7 +804,10 @@ async fn drain_writes(inflight: &mut VecDeque<WriteSlot>) {
         if let Err(error) = slot.task.await
             && !logged
         {
-            tracing::warn!(event = "sftp", operation = "drain_write", kind = ?error);
+            tracing::warn!(
+                event = "sftp", operation = "drain_write", kind = ?error,
+                code = %TransferError::Remote.code()
+            );
             logged = true;
         }
     }
@@ -787,11 +849,7 @@ async fn read_dir(
             Err(SftpClientError::Status(status)) if status.status_code == StatusCode::Eof => break,
             Err(error) => {
                 if let Err(close_error) = session.close(handle).await {
-                    tracing::warn!(
-                        event = "sftp",
-                        operation = "close_readdir_handle",
-                        result = result_label(&Err::<(), _>(&close_error))
-                    );
+                    log_sftp_close_error(&close_error);
                 }
                 return Err(error);
             }
@@ -817,7 +875,10 @@ fn local_part(path: &Path) -> PathBuf {
 /// Nombre del parcial remoto, añadiendo `.part` a la ruta destino.
 fn remote_part(path: &RemotePath) -> Result<RemotePath, TransferError> {
     RemotePath::new(&format!("{}.part", path.as_str())).map_err(|error| {
-        tracing::warn!(event = "sftp", operation = "remote_part", kind = ?error);
+        tracing::warn!(
+            event = "sftp", operation = "remote_part", kind = ?error,
+            code = %TransferError::Remote.code()
+        );
         TransferError::Remote
     })
 }
@@ -968,9 +1029,18 @@ mod tests {
             lines.iter().any(|line| line == "WARN close_readdir_handle"),
             "{lines:?}"
         );
-        assert!(lines.iter().any(|line| line == "WARN kind=status_3"), "{lines:?}");
-        assert!(lines.iter().any(|line| line == "WARN code=30803"), "{lines:?}");
-        assert!(!lines.iter().any(|line| line.contains("id_rsa")), "{lines:?}");
+        assert!(
+            lines.iter().any(|line| line == "WARN kind=status_3"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line == "WARN code=30803"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("id_rsa")),
+            "{lines:?}"
+        );
     }
 
     #[test]
