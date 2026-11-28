@@ -89,7 +89,22 @@ T-31b: descartado. El e2e del cliente Windows está en T-31a; los servidores Win
 | T-40g2 | APPROVE | 1 | 4 | rama `feat/T-40g2-tunnel-commands`. Comandos, evento `tunnels`, `auto_start`. MINOR: `tunnel_commands.rs` ~780 líneas de producción (partir) |
 | T-40h | APPROVE | 2 | 7 | rama `feat/T-40h-tunnels-ui`. Vista "Túneles" de un clic. R1: "Editar" muerto; "Permitir LAN" sin campo de bind |
 
-## F8: cerrada (2026-11-28). Rama final `feat/T-40h-tunnels-ui`, sin merge a `main`.
+| REVIEW | — | — | 8 | revisión independiente (Claude sin contexto, rama `review/post-f8`). BLOCKER: la reconexión nunca funcionaba (listeners viejos ocupaban el puerto). MAJOR: secretos de `tunnel_start` sin zeroize; la UI conservaba la contraseña; lock del runner cruzando la red. MINOR: partido `tunnel_commands.rs`. ADR-007 alineado con el plan |
+| T-50a | APPROVE | 2 | 5 | auditoría de logs, persistencia y secretos. R1 BLOCKER: `?error` de keyring volcaba los bytes del secreto → solo `kind` |
+| T-50b | APPROVE | 1 | 5 | auditoría de logs, SSH, SFTP y túneles |
+| T-50c | APPROVE | 1 | 7 | auditoría de logs, desktop; `log_ui_error` sin caracteres de control (log forging) |
+| T-50d | APPROVE | 1 | 9 | auditoría de logs, UI (app, layout, sesiones, menús SFTP) |
+| T-50e | APPROVE | 2 | 18 | auditoría de logs, UI (SFTP, pestañas, terminal). R2: captura de logs inmune a la caché de `Interest` de tracing (test flaky), 10/10 |
+| T-50f | APPROVE | 1 | 3 | guardias `log_rule.rs` y `logRule.test.ts`: un error capturado sin log rompe `just check` |
+| T-40i | APPROVE | 2 | 6 | cancelar un prompt descarta la conexión y los secretos (decisión del humano). R1: no tumbar los túneles activos de la sesión |
+| T-60a | APPROVE | 2 | 7 | ADR-008: `ErrorModule` (51), `ErrorCode` `MMMEE`, `docs/error-codes.md` generada. R1: los wrappers delegan el código interno |
+| T-60b | APPROVE | 1 | 8 | códigos en los logs de adapters (+16 causas `3xx`); SFTP solo loguea el `StatusCode` |
+| T-60c | APPROVE | 1 | 8 | `CommandError.code` → UI → `log_ui_error` (rango validado) |
+| T-60d | APPROVE | 1 | 12 | la UI muestra "mensaje (Error NNNNN)" |
+
+**Pendiente humano:** aprobar ADR-008 (formato de códigos elegido por defecto). Abierto: el catálogo es manual, así que una variante nueva sin entrada en `catalog()` tiene código pero no aparece en la tabla.
+
+## F8: cerrada (2026-11-28). Rama final `feat/T-40h-tunnels-ui`; mergeada a `main` junto con la revisión, la auditoría y los códigos de error.
 Pendiente humano: probar los túneles con `just dev` (local a una BD, remoto, SOCKS en el navegador, cortar la red → reconexión) y aprobar ADR-007.
 Limitación conocida (`ponytail`): una conexión muerta sin tráfico no se detecta hasta el siguiente uso (sin keepalive).
 Siguiente: indexar con codegraph → revisión de Claude sin contexto → auditoría de logs.
