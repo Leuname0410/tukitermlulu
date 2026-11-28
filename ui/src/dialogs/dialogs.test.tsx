@@ -112,20 +112,30 @@ describe("HostKeyDialog", () => {
     expect(onAccept).toHaveBeenCalledTimes(1);
   });
 
-  it("should hide Accept and offer Close for a changed fingerprint", () => {
+  it("should warn, focus Close and offer reconnect for a changed fingerprint", () => {
+    const onAccept = vi.fn();
+    const onCancel = vi.fn();
     render(
       <HostKeyDialog
         host="example.com"
         fingerprint="SHA256:bad"
         changed
-        onAccept={vi.fn()}
-        onCancel={vi.fn()}
+        onAccept={onAccept}
+        onCancel={onCancel}
       />,
     );
 
-    expect(screen.getByText("La huella del host cambió")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "La huella del host cambió. Puede ser un ataque o una reinstalación del servidor.",
+    );
+    expect(screen.getByText("SHA256:bad")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Aceptar" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Cerrar" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cerrar" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reconectar y confiar en la nueva huella" }),
+    );
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it("should call onCancel when Escape cancels a new fingerprint", () => {
@@ -200,5 +210,53 @@ describe("connection prompts", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(await screen.findByText("Autenticación cancelada")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reintentar" })).toBeTruthy();
+  });
+
+  it("should reconnect trusting the shown fingerprint when a changed host key is accepted", async () => {
+    const error: CommandError = {
+      kind: "host_key_changed",
+      message: "La huella del host cambió",
+      fingerprint: "SHA256:changed",
+    };
+    vi.mocked(connect)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ kind: "connected", connectionId: 32, channelId: 42 });
+
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "example.com" } });
+    fireEvent.change(screen.getByLabelText("Puerto"), { target: { value: "22" } });
+    fireEvent.change(screen.getByLabelText("Usuario"), { target: { value: "alice" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conectar" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Huella cambiada" });
+    expect(within(dialog).getByText("SHA256:changed")).toBeTruthy();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Reconectar y confiar en la nueva huella" }),
+    );
+
+    await screen.findByTestId("terminal-42");
+    expect(vi.mocked(connect)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(connect).mock.calls[1]?.[1].approvedFingerprint).toBe("SHA256:changed");
+  });
+
+  it("should close the tab without reconnecting when a changed host key is dismissed", async () => {
+    vi.mocked(connect).mockRejectedValueOnce({
+      kind: "host_key_changed",
+      message: "La huella del host cambió",
+      fingerprint: "SHA256:changed",
+    });
+
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "example.com" } });
+    fireEvent.change(screen.getByLabelText("Puerto"), { target: { value: "22" } });
+    fireEvent.change(screen.getByLabelText("Usuario"), { target: { value: "alice" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conectar" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Huella cambiada" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cerrar" }));
+
+    await waitFor(() => expect(closeTab).toHaveBeenCalledWith(1));
+    expect(vi.mocked(connect)).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("tab", { name: /alice@example.com/i })).toBeNull();
   });
 });

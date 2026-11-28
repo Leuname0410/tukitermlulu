@@ -102,7 +102,9 @@ mod tests {
 
     use crate::establish_connection::{ConnectError, EstablishOutcome};
 
-    use super::{ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome};
+    use super::{
+        ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome, prompt_for_error,
+    };
 
     fn fp() -> HostKeyFingerprint {
         HostKeyFingerprint::new("SHA256:abc").unwrap()
@@ -187,13 +189,14 @@ mod tests {
     }
 
     #[test]
-    fn should_fail_without_retrying_when_host_key_changed() {
+    fn should_prompt_with_the_fingerprint_when_host_key_changed() {
         assert_eq!(
-            classify(
-                &ConnectError::HostKeyChanged { fingerprint: fp() },
-                &password()
-            ),
-            TunnelDecision::Fail(TunnelFailure::Connection)
+            prompt_for_error(&ConnectError::HostKeyChanged { fingerprint: fp() }),
+            Some(TunnelPrompt::HostKeyChanged(fp()))
+        );
+        assert_eq!(
+            prompt_for_error(&ConnectError::Transport(TransportError::Authentication)),
+            None
         );
     }
 

@@ -716,6 +716,20 @@ describe("typed terminal api", () => {
     expect(await startTunnel(3)).toEqual({ kind: "failed", failure: "port_in_use" });
   });
 
+  it("should parse a changed host key prompt when a tunnel needs a new fingerprint", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({
+      kind: "needs",
+      prompt: "host_key_changed",
+      fingerprint: "SHA256:bad",
+    });
+
+    expect(await startTunnel(4)).toEqual({
+      kind: "needs",
+      prompt: "host_key_changed",
+      fingerprint: "SHA256:bad",
+    });
+  });
+
   it("should deliver only well-formed tunnel events when listening", async () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
     const unlisten = vi.fn();

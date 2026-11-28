@@ -886,6 +886,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_ask_to_reconnect_trusting_a_changed_fingerprint() {
+        let s = password_session(); let (ui, _rx) = events();
+        let (m, t) = setup(vec![Ok(())], HostKeyStatus::Changed, Ok(()), runner(&[], &[]), ui);
+        assert_eq!(m.start(spec(1, &s), s.clone(), input(Some("pw"), None, None)).await, StartOutcome::Needs(TunnelPrompt::HostKeyChanged(fp())));
+        assert_eq!(t.state.lock().unwrap().closes, 1);
+        assert_eq!(m.start(spec(1, &s), s, input(Some("pw"), None, Some(fp()))).await, StartOutcome::Started);
+        assert_eq!(t.state.lock().unwrap().connects, 2);
+    }
+
+    #[tokio::test]
     async fn should_fail_with_port_in_use_and_close_when_runner_cannot_bind() {
         let s = password_session(); let (ui, _rx) = events();
         let (m, t) = setup(vec![Ok(())], HostKeyStatus::Known, Ok(()), runner(&[], &[1]), ui);

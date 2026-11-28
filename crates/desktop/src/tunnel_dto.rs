@@ -380,6 +380,13 @@ mod tests {
                 r#"{"kind":"needs","prompt":"host_key","fingerprint":"SHA256:abc"}"#,
             ),
             (
+                TunnelStartResponse::Needs {
+                    prompt: "host_key_changed",
+                    fingerprint: Some("SHA256:bad".to_owned()),
+                },
+                r#"{"kind":"needs","prompt":"host_key_changed","fingerprint":"SHA256:bad"}"#,
+            ),
+            (
                 TunnelStartResponse::Failed { failure: "port_in_use" },
                 r#"{"kind":"failed","failure":"port_in_use"}"#,
             ),

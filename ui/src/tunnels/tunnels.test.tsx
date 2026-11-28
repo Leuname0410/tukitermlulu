@@ -249,6 +249,29 @@ describe("TunnelsView", () => {
     expect(mocks.startTunnel).toHaveBeenLastCalledWith(1, undefined, undefined, "SHA256:abc");
   });
 
+  it("should reconnect trusting the shown fingerprint when a tunnel reports a changed host key", async () => {
+    mocks.listTunnels.mockResolvedValue([makeTunnel({ id: 4, name: "DB", status: "stopped" })]);
+    mocks.startTunnel
+      .mockResolvedValueOnce({ kind: "needs", prompt: "host_key_changed", fingerprint: "SHA256:bad" })
+      .mockResolvedValueOnce({ kind: "started" });
+
+    render(<TunnelsView sessions={sessions} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Activar DB" }));
+    const dialog = await screen.findByRole("dialog", { name: "Huella cambiada" });
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "Puede ser un ataque o una reinstalación del servidor.",
+    );
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Reconectar y confiar en la nueva huella" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.startTunnel).toHaveBeenLastCalledWith(4, undefined, undefined, "SHA256:bad"),
+    );
+    expect(mocks.startTunnel).toHaveBeenCalledTimes(2);
+  });
+
   it("should show invalid key failure and keep switch off when start fails", async () => {
     const tunnel = makeTunnel({ id: 2, name: "Web", status: "stopped" });
     mocks.listTunnels.mockResolvedValue([tunnel]);

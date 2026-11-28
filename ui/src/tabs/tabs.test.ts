@@ -269,6 +269,33 @@ describe("createTabController", () => {
     expect(h.actions.filter((action) => action.type === "connecting")).toHaveLength(2);
   });
 
+  it("should keep the changed fingerprint in the error state so the dialog can show it", async () => {
+    const error: CommandError = {
+      kind: "host_key_changed",
+      message: "La huella del host cambió",
+      fingerprint: "SHA256:changed",
+    };
+    vi.mocked(connect).mockRejectedValueOnce(error);
+    const h = harness();
+
+    await h.controller.connect({}, size);
+
+    expect(h.state()[0]?.status).toEqual({ kind: "error", error });
+    expect(logUiError).toHaveBeenCalledWith("tabs.connect", error);
+  });
+
+  it("should send the approved fingerprint when reconnecting to a changed host key", async () => {
+    const h = harness();
+    await h.controller.connect({ approvedFingerprint: "SHA256:changed" }, size);
+
+    expect(vi.mocked(connect).mock.calls[0]?.[1]).toMatchObject({
+      ...target,
+      rows: 24,
+      cols: 80,
+      approvedFingerprint: "SHA256:changed",
+    });
+  });
+
   it("should disconnect and close the tab even when disconnect fails", async () => {
     const h = harness();
     await h.controller.connect({}, size);
