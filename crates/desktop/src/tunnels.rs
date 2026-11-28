@@ -379,7 +379,7 @@ mod tests {
     use tuki_core::ports::{ChannelId, Connected, ConnectionId, Credential, ExecOutput, HostKeyFingerprint, HostKeyStatus, HostKeyVerifier, KeyLoader, PrivateKey, PtySize, PtySink, SecretKey, SecretStore, SecretString, SshTransport, TunnelEvents, TunnelRunner};
     use tuki_core::session::{Session, SessionId};
     use tuki_core::tunnel::{BindAddress, TunnelFailure, TunnelId, TunnelKind, TunnelSpec, TunnelStatus, TunnelStats};
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, oneshot};
     use super::{StartInput, StartOutcome, TunnelManager};
 
     type Manager = TunnelManager<FakeTransport, FakeVerifier, FakeKeys, FakeSecrets, FakeRunner>;
@@ -408,6 +408,26 @@ mod tests {
         async fn write(&self, _: ChannelId, _: &[u8]) -> Result<(), TransportError> { Err(TransportError::NotConnected) }
         async fn resize(&self, _: ChannelId, _: PtySize) -> Result<(), TransportError> { Err(TransportError::NotConnected) }
         async fn close(&self, _: ConnectionId) -> Result<(), TransportError> { self.state.lock().unwrap().closes += 1; Ok(()) }
+    }
+
+    /// Transporte que bloquea el `connect` de una sesión hasta que el test libera la señal.
+    #[derive(Clone)]
+    struct GatedTransport { inner: FakeTransport, gate: Arc<tokio::sync::Mutex<Option<oneshot::Receiver<()>>>>, entered: mpsc::UnboundedSender<()> }
+    impl SshTransport for GatedTransport {
+        async fn connect(&self, host: &Host) -> Result<Connected, TransportError> {
+            if host.hostname.as_str() == "slow.example.com" {
+                let gate = self.gate.lock().await.take();
+                let _ = self.entered.send(());
+                if let Some(receiver) = gate { let _ = receiver.await; }
+            }
+            self.inner.connect(host).await
+        }
+        async fn authenticate(&self, connection: ConnectionId, credential: Credential) -> Result<(), TransportError> { self.inner.authenticate(connection, credential).await }
+        async fn open_pty(&self, connection: ConnectionId, size: PtySize, sink: Box<dyn PtySink>) -> Result<ChannelId, TransportError> { self.inner.open_pty(connection, size, sink).await }
+        async fn exec(&self, connection: ConnectionId, command: &str) -> Result<ExecOutput, TransportError> { self.inner.exec(connection, command).await }
+        async fn write(&self, channel: ChannelId, data: &[u8]) -> Result<(), TransportError> { self.inner.write(channel, data).await }
+        async fn resize(&self, channel: ChannelId, size: PtySize) -> Result<(), TransportError> { self.inner.resize(channel, size).await }
+        async fn close(&self, connection: ConnectionId) -> Result<(), TransportError> { self.inner.close(connection).await }
     }
 
     #[derive(Clone, Copy)]
@@ -534,6 +554,24 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(rx.try_recv().is_err());
         assert_eq!(r.inner.lock().unwrap().starts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_stop_a_tunnel_of_another_session_while_one_connection_waits_for_the_network() {
+        let slow_host = Host { hostname: Hostname::new("slow.example.com").unwrap(), port: Port::default(), username: Username::new("alice").unwrap() };
+        let slow = Session::new(SessionId::new(9), "slow", slow_host, AuthMethod::Password { remember: false }, None).unwrap();
+        let fast = password_session();
+        let (release, gate) = oneshot::channel();
+        let (entered_tx, mut entered_rx) = mpsc::unbounded_channel();
+        let transport = GatedTransport { inner: transport(vec![Ok(()), Ok(())]), gate: Arc::new(tokio::sync::Mutex::new(Some(gate))), entered: entered_tx };
+        let (ui, _rx) = events();
+        let manager = Arc::new(TunnelManager::new(transport, FakeVerifier { status: HostKeyStatus::Known }, FakeKeys { result: Ok(()) }, FakeSecrets, runner(&[], &[]), ui, policy()));
+        assert_eq!(manager.start(spec(2, &fast), fast.clone(), input(Some("pw"), None, None)).await, StartOutcome::Started);
+        let waiting = { let m = Arc::clone(&manager); tokio::spawn(async move { m.start(spec(1, &slow), slow, input(Some("pw"), None, None)).await }) };
+        tokio::time::timeout(Duration::from_millis(500), entered_rx.recv()).await.unwrap().unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(200), manager.stop(TunnelId::new(2))).await.is_ok(), "el stop de otra sesión no debe esperar a la red");
+        let _ = release.send(());
+        assert_eq!(tokio::time::timeout(Duration::from_millis(500), waiting).await.unwrap().unwrap(), StartOutcome::Started);
     }
 
     #[tokio::test]
