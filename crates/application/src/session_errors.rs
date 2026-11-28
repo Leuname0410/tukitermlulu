@@ -120,7 +120,11 @@ mod tests {
             std::fs::write(path, &expected).expect("no se pudo escribir la tabla");
         }
         let actual = include_str!("../../../docs/error-codes.md");
-        assert_eq!(actual, expected, "docs/error-codes.md está desincronizado");
+        assert_eq!(
+            normalize_line_endings(actual),
+            expected,
+            "docs/error-codes.md está desincronizado"
+        );
     }
 
     #[test]

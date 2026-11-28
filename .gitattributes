@@ -1,1 +1,2 @@
 tests/fixtures/** text eol=lf
+docs/error-codes.md text eol=lf

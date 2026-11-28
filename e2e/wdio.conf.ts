@@ -58,6 +58,8 @@ export const config = {
   capabilities: [
     {
       browserName: "tauri",
+      // WebKitWebDriver no soporta BiDi.
+      "wdio:enforceWebDriverClassic": true,
       "tauri:options": { application },
     },
   ],
