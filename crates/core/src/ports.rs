@@ -677,4 +677,34 @@ mod tests {
         let fingerprint = HostKeyFingerprint::new("SHA256:abc").unwrap();
         assert_eq!(fingerprint.as_str(), "SHA256:abc");
     }
+
+    #[test]
+    fn should_mock_tunnel_events_when_reporting_status_and_stats() {
+        let mut events = MockTunnelEvents::new();
+        events
+            .expect_status()
+            .once()
+            .withf(|id, status| *id == TunnelId::new(1) && *status == TunnelStatus::Active)
+            .returning(|_, _| ());
+        events.expect_stats().once().returning(|_, _| ());
+        events.status(TunnelId::new(1), TunnelStatus::Active);
+        events.stats(
+            TunnelId::new(1),
+            TunnelStats {
+                bytes_in: 3,
+                bytes_out: 4,
+                connections: 1,
+            },
+        );
+    }
+
+    #[test]
+    fn should_mock_tunnel_runner_when_stopping_a_connection() {
+        let mut runner = MockTunnelRunner::new();
+        runner
+            .expect_stop_connection()
+            .once()
+            .returning(|_| Box::pin(async {}));
+        block_on(runner.stop_connection(ConnectionId::new(9)));
+    }
 }

@@ -7,3 +7,4 @@ pub mod port_errors;
 pub mod ports;
 pub mod remote_path;
 pub mod session;
+pub mod tunnel;
