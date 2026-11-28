@@ -1,6 +1,7 @@
 //! Establece una conexión SSH autenticada, sin abrir PTY.
 
 use tuki_core::auth::AuthMethod;
+use tuki_core::error_code::{ErrorCode, ErrorCoded, ErrorModule};
 use tuki_core::port_errors::{HostKeyError, KeyError, SecretError, TransportError};
 use tuki_core::ports::{
     Connected, ConnectionId, Credential, HostKeyFingerprint, HostKeyStatus, HostKeyVerifier,
@@ -41,6 +42,21 @@ pub enum ConnectError {
     /// Fallo al cerrar la conexión cuando no había otro error que propagar.
     #[error("failed to close the SSH connection")]
     Close,
+}
+
+impl ErrorCoded for ConnectError {
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::HostKeyChanged { .. } => {
+                ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 1)
+            }
+            Self::Transport(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 2),
+            Self::Key(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 3),
+            Self::HostKey(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 4),
+            Self::Secret(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 5),
+            Self::Close => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 6),
+        }
+    }
 }
 
 /// Orquesta handshake, verificación TOFU, credencial y autenticación, sin PTY.

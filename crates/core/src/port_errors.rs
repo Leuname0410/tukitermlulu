@@ -1,5 +1,38 @@
 //! Errores de los puertos. Nunca contienen secretos.
 
+use crate::error_code::{ErrorCode, ErrorCoded, ErrorModule};
+
+/// Asigna un código de `core::port_errors` a cada variante de un error de puerto.
+macro_rules! impl_coded {
+    ($error:ident, $($variant:ident => $reason:literal),+ $(,)?) => {
+        impl ErrorCoded for $error {
+            fn code(&self) -> ErrorCode {
+                match self { $(Self::$variant => ErrorCode::new(ErrorModule::CorePortErrors, $reason),)+ }
+            }
+        }
+    };
+}
+
+impl_coded!(TransportError,
+    Connect => 1, Authentication => 2, AuthenticationRejected => 3, NotConnected => 4,
+    OpenPty => 5, Resize => 6, Close => 7, Io => 8,
+);
+impl_coded!(FsError, NotFound => 9, PermissionDenied => 10, Operation => 11);
+impl_coded!(TransferError,
+    Cancelled => 12, NotFound => 13, PermissionDenied => 14, AlreadyExists => 15,
+    LocalIo => 16, Remote => 17,
+);
+impl_coded!(KeyError,
+    WrongPassphrase => 18, PassphraseRequired => 19, UnsupportedFormat => 20,
+    NotFound => 21, Io => 22,
+);
+impl_coded!(SecretError, Unavailable => 23, Io => 24);
+impl_coded!(HostKeyError, InvalidFingerprint => 25, Io => 26);
+impl_coded!(RepositoryError, NotFound => 27, Conflict => 28, Io => 29);
+impl_coded!(TunnelError,
+    PortInUse => 30, Bind => 31, Connection => 32, Rejected => 33, NotFound => 34, Io => 35,
+);
+
 /// Fallos de conexión, autenticación o canal SSH.
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {

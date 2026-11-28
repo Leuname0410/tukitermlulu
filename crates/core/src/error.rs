@@ -1,5 +1,26 @@
 //! Errores de validación del dominio. Sin I/O.
 
+use crate::error_code::{ErrorCode, ErrorCoded, ErrorModule};
+
+impl ErrorCoded for DomainError {
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::InvalidPort => ErrorCode::new(ErrorModule::CoreError, 1),
+            Self::EmptyHost => ErrorCode::new(ErrorModule::CoreError, 2),
+            Self::InvalidHost => ErrorCode::new(ErrorModule::CoreError, 3),
+            Self::EmptyUsername => ErrorCode::new(ErrorModule::CoreError, 4),
+            Self::EmptyRemotePath => ErrorCode::new(ErrorModule::CoreError, 5),
+            Self::InvalidRemotePath => ErrorCode::new(ErrorModule::CoreError, 6),
+            Self::EmptyKeyPath => ErrorCode::new(ErrorModule::CoreError, 7),
+            Self::EmptyName => ErrorCode::new(ErrorModule::CoreError, 8),
+            Self::FolderCycle => ErrorCode::new(ErrorModule::CoreError, 9),
+            Self::InvalidPtySize => ErrorCode::new(ErrorModule::CoreError, 10),
+            Self::LanBindNotAllowed => ErrorCode::new(ErrorModule::CoreError, 11),
+            Self::InvalidTunnelName => ErrorCode::new(ErrorModule::CoreError, 12),
+        }
+    }
+}
+
 /// Error de validación producido por los value objects del dominio.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DomainError {

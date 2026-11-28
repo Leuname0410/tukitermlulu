@@ -2,6 +2,7 @@
 
 use tuki_core::auth::AuthMethod;
 use tuki_core::error::DomainError;
+use tuki_core::error_code::{ErrorCode, ErrorCoded, ErrorModule};
 use tuki_core::host::Host;
 use tuki_core::port_errors::{RepositoryError, SecretError};
 use tuki_core::ports::SecretString;
@@ -16,6 +17,36 @@ pub enum SessionError {
     Repository(#[from] RepositoryError),
     #[error(transparent)]
     Secret(#[from] SecretError),
+}
+
+impl ErrorCoded for SessionError {
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::Domain(_) => ErrorCode::new(ErrorModule::ApplicationConnectSession, 1),
+            Self::Repository(_) => ErrorCode::new(ErrorModule::ApplicationConnectSession, 2),
+            Self::Secret(_) => ErrorCode::new(ErrorModule::ApplicationConnectSession, 3),
+        }
+    }
+}
+
+/// Catálogo completo (`core` + `application`) usado para generar la tabla de códigos.
+#[rustfmt::skip]
+pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
+    let mut entries = tuki_core::error_code::catalog();
+    const APP: ErrorModule = ErrorModule::ApplicationEstablishConnection;
+    entries.extend([
+        (SessionError::Domain(DomainError::InvalidPort).code(), "Error de dominio de sesión"),
+        (SessionError::Repository(RepositoryError::NotFound).code(), "Error de repositorio de sesiones"),
+        (SessionError::Secret(SecretError::Io).code(), "Error de secretos de sesión"),
+        (ErrorCode::new(APP, 1), "La llave del host cambió"),
+        (ErrorCode::new(APP, 2), "Error del transporte SSH"),
+        (ErrorCode::new(APP, 3), "Error al cargar la llave"),
+        (ErrorCode::new(APP, 4), "Error de verificación del host"),
+        (ErrorCode::new(APP, 5), "Error del almacén de secretos"),
+        (ErrorCode::new(APP, 6), "Falló el cierre de la conexión"),
+    ]);
+    entries.sort_by_key(|(code, _)| code.value());
+    entries
 }
 
 /// Cambio solicitado sobre la contraseña guardada de una sesión.
@@ -49,15 +80,21 @@ pub struct SessionDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::establish_connection::ConnectError;
     use std::collections::HashSet;
     use tuki_core::error_code::ErrorCode;
+    use tuki_core::port_errors::{HostKeyError, KeyError, TransportError};
+    use tuki_core::ports::HostKeyFingerprint;
 
     fn render(entries: &[(ErrorCode, &'static str)]) -> String {
         let mut table = String::from(
             "# Códigos de error\n\nGenerado por `error_codes_table_is_current`. No editar a mano.\n\n| Código | Módulo | Causa |\n| --- | --- | --- |\n",
         );
         for (code, cause) in entries {
-            table.push_str(&format!("| {code} | {} | {cause} |\n", code.module().name()));
+            table.push_str(&format!(
+                "| {code} | {} | {cause} |\n",
+                code.module().name()
+            ));
         }
         table
     }
@@ -80,6 +117,22 @@ mod tests {
             assert!(seen.insert(code.value()), "código duplicado: {code}");
             assert_eq!(code.value() / 100, code.module() as u32);
             assert!((1..=99).contains(&(code.value() % 100)));
+        }
+    }
+
+    #[test]
+    fn should_map_every_connect_error_variant_to_its_catalog_code() {
+        let fingerprint = HostKeyFingerprint::new("SHA256:catalog").unwrap();
+        let cases = [
+            (ConnectError::HostKeyChanged { fingerprint }, 20_501),
+            (ConnectError::from(TransportError::Connect), 20_502),
+            (ConnectError::from(KeyError::Io), 20_503),
+            (ConnectError::from(HostKeyError::Io), 20_504),
+            (ConnectError::from(SecretError::Io), 20_505),
+            (ConnectError::Close, 20_506),
+        ];
+        for (error, value) in cases {
+            assert_eq!(error.code().value(), value);
         }
     }
 }

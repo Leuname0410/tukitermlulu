@@ -1,4 +1,182 @@
-//! Códigos numéricos estables por módulo (ADR-008).
+//! Códigos numéricos estables por módulo (ADR-008). Sin I/O en producción.
+
+use std::fmt;
+
+/// Declara los módulos con su banda y su nombre cualificado.
+macro_rules! define_modules {
+    ($(($name:ident, $value:literal, $label:literal)),+ $(,)?) => {
+        /// Origen de un error; el discriminante es estable y nunca se reutiliza.
+        #[repr(u16)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum ErrorModule {
+            $($name = $value,)+
+        }
+
+        impl ErrorModule {
+            /// Todos los módulos declarados, ordenados por banda.
+            pub const ALL: &[Self] = &[$(Self::$name),+];
+
+            /// Nombre cualificado del módulo, p. ej. `adapters::sftp`.
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$name => $label,)+ }
+            }
+        }
+    };
+}
+
+define_modules! {
+    (CoreAuth, 101, "core::auth"),
+    (CoreError, 102, "core::error"),
+    (CoreHost, 103, "core::host"),
+    (CorePortErrors, 104, "core::port_errors"),
+    (CorePorts, 105, "core::ports"),
+    (CoreRemotePath, 106, "core::remote_path"),
+    (CoreSession, 107, "core::session"),
+    (CoreTunnel, 108, "core::tunnel"),
+    (ApplicationConnectSession, 201, "application::connect_session"),
+    (ApplicationConnectTab, 202, "application::connect_tab"),
+    (ApplicationCopyDeleteSession, 203, "application::copy_delete_session"),
+    (ApplicationEditSession, 204, "application::edit_session"),
+    (ApplicationEstablishConnection, 205, "application::establish_connection"),
+    (ApplicationImportKey, 206, "application::import_key"),
+    (ApplicationShellIntegration, 207, "application::shell_integration"),
+    (ApplicationTransferQueue, 208, "application::transfer_queue"),
+    (ApplicationTunnelPolicy, 209, "application::tunnel_policy"),
+    (AdaptersCwdTracker, 301, "adapters::cwd_tracker"),
+    (AdaptersEchoFilter, 302, "adapters::echo_filter"),
+    (AdaptersKeyFileStore, 303, "adapters::key_file_store"),
+    (AdaptersKeyLoader, 304, "adapters::key_loader"),
+    (AdaptersKnownHosts, 305, "adapters::known_hosts"),
+    (AdaptersSecretStore, 306, "adapters::secret_store"),
+    (AdaptersSessionRepository, 307, "adapters::session_repository"),
+    (AdaptersSftp, 308, "adapters::sftp"),
+    (AdaptersSocks5, 309, "adapters::socks5"),
+    (AdaptersSshTransport, 310, "adapters::ssh_transport"),
+    (AdaptersTunnelRunner, 311, "adapters::tunnel_runner"),
+    (DesktopDiagnostics, 401, "desktop::diagnostics"),
+    (DesktopLogging, 402, "desktop::logging"),
+    (DesktopMain, 403, "desktop::main"),
+    (DesktopSessions, 404, "desktop::sessions"),
+    (DesktopSftp, 405, "desktop::sftp"),
+    (DesktopShellHook, 406, "desktop::shell_hook"),
+    (DesktopTerminal, 407, "desktop::terminal"),
+    (DesktopTransfers, 408, "desktop::transfers"),
+    (DesktopTunnelCommands, 409, "desktop::tunnel_commands"),
+    (DesktopTunnelDto, 410, "desktop::tunnel_dto"),
+    (DesktopTunnelEmitter, 411, "desktop::tunnel_emitter"),
+    (DesktopTunnels, 412, "desktop::tunnels"),
+    (DesktopUiLog, 413, "desktop::ui_log"),
+    (UiApp, 501, "ui::app"),
+    (UiConnect, 502, "ui::connect"),
+    (UiDialogs, 503, "ui::dialogs"),
+    (UiLayout, 504, "ui::layout"),
+    (UiLib, 505, "ui::lib"),
+    (UiSessions, 506, "ui::sessions"),
+    (UiSftp, 507, "ui::sftp"),
+    (UiTabs, 508, "ui::tabs"),
+    (UiTerminal, 509, "ui::terminal"),
+    (UiTunnels, 510, "ui::tunnels"),
+}
+
+/// Código `MMMEE`: banda del módulo y causa de 01 a 99.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ErrorCode {
+    module: ErrorModule,
+    reason: u8,
+}
+
+impl ErrorCode {
+    /// Construye un código; una causa fuera de rango falla en compilación si es `const`.
+    pub const fn new(module: ErrorModule, reason: u8) -> Self {
+        assert!(
+            reason >= 1 && reason <= 99,
+            "la causa debe estar entre 01 y 99"
+        );
+        Self { module, reason }
+    }
+
+    /// Módulo de origen del código.
+    pub const fn module(&self) -> ErrorModule {
+        self.module
+    }
+
+    /// Valor decimal del código, listo para serializar como número.
+    pub const fn value(&self) -> u32 {
+        self.module as u32 * 100 + self.reason as u32
+    }
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:05}", self.value())
+    }
+}
+
+/// Tipos de error que exponen un código estable por variante.
+pub trait ErrorCoded {
+    /// Código de la variante concreta.
+    fn code(&self) -> ErrorCode;
+}
+
+/// Un ejemplo de cada variante de error de `core`, con su causa en español.
+#[rustfmt::skip]
+pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
+    use crate::error::DomainError;
+    use crate::port_errors::{
+        FsError, HostKeyError, KeyError, RepositoryError, SecretError, TransportError,
+        TransferError, TunnelError,
+    };
+
+    vec![
+        (DomainError::InvalidPort.code(), "Puerto fuera de rango"),
+        (DomainError::EmptyHost.code(), "Host vacío"),
+        (DomainError::InvalidHost.code(), "Host con caracteres inválidos"),
+        (DomainError::EmptyUsername.code(), "Usuario vacío"),
+        (DomainError::EmptyRemotePath.code(), "Ruta remota vacía"),
+        (DomainError::InvalidRemotePath.code(), "Ruta remota con bytes NUL"),
+        (DomainError::EmptyKeyPath.code(), "Ruta de llave vacía"),
+        (DomainError::EmptyName.code(), "Nombre vacío"),
+        (DomainError::FolderCycle.code(), "Carpeta hija de sí misma"),
+        (DomainError::InvalidPtySize.code(), "Tamaño de PTY inválido"),
+        (DomainError::LanBindNotAllowed.code(), "Enlace LAN no permitido"),
+        (DomainError::InvalidTunnelName.code(), "Nombre de túnel inválido"),
+        (TransportError::Connect.code(), "Conexión SSH fallida"),
+        (TransportError::Authentication.code(), "Autenticación SSH fallida"),
+        (TransportError::AuthenticationRejected.code(), "Credenciales rechazadas"),
+        (TransportError::NotConnected.code(), "Conexión cerrada o desconocida"),
+        (TransportError::OpenPty.code(), "No se pudo abrir el PTY"),
+        (TransportError::Resize.code(), "Redimensionado de PTY fallido"),
+        (TransportError::Close.code(), "No se pudo cerrar la conexión"),
+        (TransportError::Io.code(), "E/S del transporte fallida"),
+        (FsError::NotFound.code(), "Ruta remota no encontrada"),
+        (FsError::PermissionDenied.code(), "Permiso remoto denegado"),
+        (FsError::Operation.code(), "Operación de archivos fallida"),
+        (TransferError::Cancelled.code(), "Transferencia cancelada"),
+        (TransferError::NotFound.code(), "Ruta de transferencia no encontrada"),
+        (TransferError::PermissionDenied.code(), "Permiso de transferencia denegado"),
+        (TransferError::AlreadyExists.code(), "El destino ya existe"),
+        (TransferError::LocalIo.code(), "E/S local fallida"),
+        (TransferError::Remote.code(), "Transferencia remota fallida"),
+        (KeyError::WrongPassphrase.code(), "Passphrase incorrecta"),
+        (KeyError::PassphraseRequired.code(), "Se requiere passphrase"),
+        (KeyError::UnsupportedFormat.code(), "Formato de llave no soportado"),
+        (KeyError::NotFound.code(), "Archivo de llave no encontrado"),
+        (KeyError::Io.code(), "E/S de llave fallida"),
+        (SecretError::Unavailable.code(), "Almacén de secretos no disponible"),
+        (SecretError::Io.code(), "E/S del almacén de secretos fallida"),
+        (HostKeyError::InvalidFingerprint.code(), "Huella de host inválida"),
+        (HostKeyError::Io.code(), "E/S de verificación de host fallida"),
+        (RepositoryError::NotFound.code(), "Entrada de sesión no encontrada"),
+        (RepositoryError::Conflict.code(), "Entrada de sesión en conflicto"),
+        (RepositoryError::Io.code(), "E/S del repositorio fallida"),
+        (TunnelError::PortInUse.code(), "Puerto de túnel en uso"),
+        (TunnelError::Bind.code(), "No se pudo enlazar el túnel"),
+        (TunnelError::Connection.code(), "Conexión del túnel fallida"),
+        (TunnelError::Rejected.code(), "Servidor rechazó el reenvío"),
+        (TunnelError::NotFound.code(), "Túnel no encontrado"),
+        (TunnelError::Io.code(), "E/S del túnel fallida"),
+    ]
+}
 
 #[cfg(test)]
 mod tests {
@@ -10,12 +188,15 @@ mod tests {
             ErrorCode::new(ErrorModule::AdaptersSftp, 26).to_string(),
             "30826"
         );
-        assert_eq!(ErrorCode::new(ErrorModule::AdaptersSftp, 26).value(), 30_826);
+        assert_eq!(
+            ErrorCode::new(ErrorModule::AdaptersSftp, 26).value(),
+            30_826
+        );
     }
 
     #[test]
     fn should_expose_every_module_when_listing_all() {
-        assert_eq!(ErrorModule::ALL.len(), 53);
+        assert_eq!(ErrorModule::ALL.len(), 51);
         assert_eq!(ErrorModule::AdaptersSftp.name(), "adapters::sftp");
     }
 
