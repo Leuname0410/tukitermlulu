@@ -13,6 +13,8 @@ vi.mock("./lib/api", async (importOriginal) => {
     listSessions: vi.fn(async () => []),
     listFolders: vi.fn(async () => []),
     exportDiagnostics,
+    listTunnels: vi.fn(async () => []),
+    onTunnels: vi.fn(async () => () => {}),
   };
 });
 
@@ -47,5 +49,11 @@ describe("App diagnostics", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("No se pudo escribir el diagnóstico");
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("should open tunnels view when clicking Túneles button", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Túneles" }));
+    expect(screen.getByRole("heading", { name: "Túneles" })).toBeTruthy();
   });
 });
