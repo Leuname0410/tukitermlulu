@@ -56,7 +56,7 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         with:
           projectPath: crates/desktop
-          tauriScript: npm --prefix ../../ui run tauri
+          tauriScript: node ../../ui/node_modules/@tauri-apps/cli/tauri.js
           tagName: ${{ github.ref_name }}
           releaseName: tukitermlulu ${{ github.ref_name }}
           releaseDraft: true
