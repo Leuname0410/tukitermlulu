@@ -86,9 +86,27 @@ impl KeyringSecretStore {
     }
 }
 
+/// Solo la variante del error: los valores de `keyring` pueden contener secretos o errores de plataforma.
+fn keyring_kind(error: &Error) -> &'static str {
+    match error {
+        Error::NoEntry => "no_entry",
+        Error::BadEncoding(_) => "bad_encoding",
+        Error::TooLong(_, _) => "too_long",
+        Error::Invalid(_, _) => "invalid",
+        Error::Ambiguous(_) => "ambiguous",
+        Error::PlatformFailure(_) => "platform_failure",
+        Error::NoStorageAccess(_) => "no_storage_access",
+        _ => "other",
+    }
+}
+
 /// Traduce y registra fallos del backend sin propagar detalles que puedan contener secretos.
 fn map_keyring_error(operation: &str, error: Error) -> SecretError {
-    warn!(event = "secret_store", operation, error = ?error);
+    warn!(
+        event = "secret_store",
+        operation,
+        kind = keyring_kind(&error)
+    );
     match error {
         Error::NoStorageAccess(_) | Error::PlatformFailure(_) => SecretError::Unavailable,
         _ => SecretError::Io,

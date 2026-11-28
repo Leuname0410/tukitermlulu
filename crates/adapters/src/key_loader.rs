@@ -33,10 +33,7 @@ impl KeyLoader for RusshKeyLoader {
                 tracing::debug!(event = "key_loader", operation = "load", result = "ok");
                 Ok(loaded)
             }
-            Ok(Err(error)) => {
-                tracing::warn!(event = "key_loader", operation = "load", error = ?error);
-                Err(map_error(error))
-            }
+            Ok(Err(error)) => Err(log_key_error(error)),
             // El hilo de carga terminó sin producir un resultado.
             Err(error) => {
                 tracing::error!(event = "key_loader", operation = "spawn_blocking", error = ?error);
@@ -44,6 +41,55 @@ impl KeyLoader for RusshKeyLoader {
             }
         }
     }
+}
+
+/// Solo la variante del error: los valores de `russh` pueden contener bytes de la llave.
+fn key_error_kind(error: &russh::keys::Error) -> &'static str {
+    use russh::keys::Error;
+    match error {
+        Error::CouldNotReadKey => "could_not_read_key",
+        Error::UnsupportedKeyType { .. } => "unsupported_key_type",
+        Error::Ed25519KeyError(_) => "ed25519_key_error",
+        Error::EcdsaKeyError(_) => "ecdsa_key_error",
+        Error::KeyIsEncrypted => "key_is_encrypted",
+        Error::KeyIsCorrupt => "key_is_corrupt",
+        Error::NoHomeDir => "no_home_dir",
+        Error::KeyChanged { .. } => "key_changed",
+        Error::UnknownAlgorithm(_) => "unknown_algorithm",
+        Error::IndexOutOfBounds => "index_out_of_bounds",
+        Error::UnknownSignatureType { .. } => "unknown_signature_type",
+        Error::InvalidSignature => "invalid_signature",
+        Error::InvalidParameters => "invalid_parameters",
+        Error::AgentProtocolError => "agent_protocol_error",
+        Error::AgentFailure => "agent_failure",
+        Error::IO(_) => "io",
+        Error::Rsa(_) => "rsa",
+        Error::Pad(_) => "pad",
+        Error::Unpad(_) => "unpad",
+        Error::Decode(_) => "decode",
+        Error::Der(_) => "der",
+        Error::Spki(_) => "spki",
+        Error::Pkcs1(_) => "pkcs1",
+        Error::Pkcs8(_) => "pkcs8",
+        Error::Sec1(_) => "sec1",
+        Error::SshKey(_) => "ssh_key",
+        Error::SshEncoding(_) => "ssh_encoding",
+        Error::EnvVar(_) => "env_var",
+        Error::BadAuthSock => "bad_auth_sock",
+        Error::Utf8(_) => "utf8",
+        #[cfg(windows)]
+        Error::Pageant(_) => "pageant",
+    }
+}
+
+/// Registra la variante del fallo de carga sin exponer contenido de llaves ni passphrases.
+fn log_key_error(error: russh::keys::Error) -> KeyError {
+    tracing::warn!(
+        event = "key_loader",
+        operation = "load",
+        kind = key_error_kind(&error)
+    );
+    map_error(error)
 }
 
 /// Traduce errores de `russh` a `KeyError` sin propagar rutas ni secretos.
@@ -159,8 +205,8 @@ mod tests {
     use tuki_core::ports::KeyLoader;
 
     use super::RusshKeyLoader;
-    use super::log_key_error;
     use super::log_capture::{capture, run};
+    use super::log_key_error;
 
     #[test]
     fn should_log_warn_when_key_load_fails() {
@@ -185,7 +231,9 @@ mod tests {
         });
 
         assert!(
-            lines.iter().any(|line| line.contains("unsupported_key_type")),
+            lines
+                .iter()
+                .any(|line| line.contains("unsupported_key_type")),
             "{lines:?}"
         );
         assert!(
