@@ -1,0 +1,321 @@
+//! Túneles sobre canales `direct-tcpip` de una conexión SSH ya autenticada.
+
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Mutex, watch};
+use tokio::task::JoinHandle;
+use tuki_core::port_errors::{TransportError, TunnelError};
+use tuki_core::ports::{ConnectionId, TunnelEvents, TunnelRunner};
+use tuki_core::tunnel::{
+    TunnelFailure, TunnelId, TunnelKind, TunnelSpec, TunnelStats, TunnelStatus,
+};
+
+use crate::ssh_transport::RusshTransport;
+
+const STATS_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct Stats {
+    bytes_in: u64,
+    bytes_out: u64,
+    connections: u32,
+    last: Option<Instant>,
+    pending: bool,
+}
+
+struct Target {
+    host: String,
+    port: u16,
+}
+
+struct Running {
+    conn: ConnectionId,
+    events: Arc<dyn TunnelEvents>,
+    stats: Arc<Mutex<Stats>>,
+    cancel: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+/// Runner de túneles que reutiliza los canales de la conexión SSH compartida.
+#[derive(Clone)]
+pub struct RusshTunnelRunner {
+    transport: RusshTransport,
+    running: Arc<Mutex<HashMap<TunnelId, Running>>>,
+}
+
+impl RusshTunnelRunner {
+    /// Crea el runner sobre el transporte con las conexiones ya establecidas.
+    pub fn new(transport: RusshTransport) -> Self {
+        Self {
+            transport,
+            running: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+async fn emit(stats: &Arc<Mutex<Stats>>, events: &Arc<dyn TunnelEvents>, id: TunnelId) {
+    let snapshot = {
+        let mut state = stats.lock().await;
+        state.last = Some(Instant::now());
+        state.pending = false;
+        TunnelStats {
+            bytes_in: state.bytes_in,
+            bytes_out: state.bytes_out,
+            connections: state.connections,
+        }
+    };
+    events.stats(id, snapshot);
+}
+
+/// Acumula una conexión cerrada; notifica de inmediato o agrupa dentro del segundo.
+async fn report(
+    stats: &Arc<Mutex<Stats>>,
+    events: &Arc<dyn TunnelEvents>,
+    id: TunnelId,
+    input: u64,
+    output: u64,
+) {
+    let ready = {
+        let mut state = stats.lock().await;
+        state.bytes_in = state.bytes_in.saturating_add(input);
+        state.bytes_out = state.bytes_out.saturating_add(output);
+        state.connections = state.connections.saturating_add(1);
+        let ready = state.last.is_none_or(|at| at.elapsed() >= STATS_INTERVAL);
+        state.pending = !ready;
+        ready
+    };
+    if ready {
+        emit(stats, events, id).await;
+    }
+}
+
+async fn flush(stats: &Arc<Mutex<Stats>>, events: &Arc<dyn TunnelEvents>, id: TunnelId) {
+    let pending = stats.lock().await.pending;
+    if pending {
+        emit(stats, events, id).await;
+    }
+}
+
+/// Atiende una conexión local hasta que termina el copiado o se detiene el túnel.
+#[allow(clippy::too_many_arguments)]
+async fn serve(
+    transport: RusshTransport,
+    conn: ConnectionId,
+    target: Arc<Target>,
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    events: Arc<dyn TunnelEvents>,
+    id: TunnelId,
+    stats: Arc<Mutex<Stats>>,
+    mut cancel: watch::Receiver<bool>,
+    failed: Arc<AtomicBool>,
+) {
+    let work = async {
+        let mut channel = transport
+            .open_direct_tcpip(
+                conn,
+                &target.host,
+                target.port,
+                &peer.ip().to_string(),
+                peer.port(),
+            )
+            .await?;
+        copy_bidirectional(&mut stream, &mut channel)
+            .await
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "tunnel",
+                    operation = "copy",
+                    tunnel = id.get(),
+                    result = ?error
+                );
+                TransportError::Io
+            })
+    };
+    tokio::select! {
+        _ = cancel.changed() => {}
+        result = work => match result {
+            Ok((output, input)) => {
+                report(&stats, &events, id, input, output).await;
+                tracing::info!(
+                    event = "tunnel", operation = "connection", tunnel = id.get(), result = "ok"
+                );
+            }
+            Err(TransportError::NotConnected) => {
+                tracing::warn!(
+                    event = "tunnel", operation = "open_direct", tunnel = id.get(),
+                    result = "NotConnected"
+                );
+                if !failed.swap(true, Ordering::SeqCst) {
+                    events.status(id, TunnelStatus::Failed(TunnelFailure::Connection));
+                }
+            }
+            Err(error) => tracing::warn!(
+                event = "tunnel", operation = "open_direct", tunnel = id.get(), result = ?error
+            ),
+        },
+    }
+}
+
+impl TunnelRunner for RusshTunnelRunner {
+    async fn start(
+        &self,
+        conn: ConnectionId,
+        spec: &TunnelSpec,
+        events: Arc<dyn TunnelEvents>,
+    ) -> Result<(), TunnelError> {
+        let TunnelKind::Local {
+            bind,
+            bind_port,
+            target_host,
+            target_port,
+        } = &spec.kind
+        else {
+            tracing::warn!(
+                event = "tunnel",
+                operation = "start",
+                tunnel = spec.id.get(),
+                result = "Io"
+            );
+            return Err(TunnelError::Io);
+        };
+        let listener = match TcpListener::bind((bind.get(), bind_port.get())).await {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == ErrorKind::AddrInUse => {
+                tracing::warn!(
+                    event = "tunnel",
+                    operation = "bind",
+                    tunnel = spec.id.get(),
+                    port = bind_port.get(),
+                    result = "port_in_use"
+                );
+                return Err(TunnelError::PortInUse);
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "tunnel", operation = "bind", tunnel = spec.id.get(),
+                    port = bind_port.get(), result = ?error.kind()
+                );
+                return Err(TunnelError::Bind);
+            }
+        };
+        tracing::debug!(
+            event = "tunnel",
+            operation = "start",
+            target_host = target_host.as_str()
+        );
+        tracing::info!(
+            event = "tunnel",
+            operation = "start",
+            tunnel = spec.id.get(),
+            kind = "local",
+            bind_port = bind_port.get(),
+            target_port = target_port.get(),
+            result = "ok"
+        );
+        events.status(spec.id, TunnelStatus::Active);
+
+        let (cancel, receiver) = watch::channel(false);
+        let mut accept_rx = receiver.clone();
+        let stats = Arc::new(Mutex::new(Stats::default()));
+        let target = Arc::new(Target {
+            host: target_host.as_str().to_owned(),
+            port: target_port.get(),
+        });
+        let failed = Arc::new(AtomicBool::new(false));
+        let transport = self.transport.clone();
+        let task_events = Arc::clone(&events);
+        let task_stats = Arc::clone(&stats);
+        let id = spec.id;
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = accept_rx.changed() => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((stream, peer)) => {
+                            tokio::spawn(serve(
+                                transport.clone(), conn, Arc::clone(&target), stream, peer,
+                                task_events.clone(), id, task_stats.clone(), receiver.clone(),
+                                Arc::clone(&failed),
+                            ));
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                event = "tunnel", operation = "accept", tunnel = id.get(),
+                                result = ?error
+                            );
+                            break;
+                        }
+                    },
+                }
+            }
+        });
+        self.running.lock().await.insert(
+            spec.id,
+            Running {
+                conn,
+                events,
+                stats,
+                cancel,
+                task,
+            },
+        );
+        Ok(())
+    }
+
+    async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> {
+        let running = {
+            let mut running = self.running.lock().await;
+            running.remove(&id).ok_or_else(|| {
+                tracing::warn!(
+                    event = "tunnel",
+                    operation = "stop",
+                    tunnel = id.get(),
+                    result = "NotFound"
+                );
+                TunnelError::NotFound
+            })?
+        };
+        running.cancel.send_replace(true);
+        if let Err(error) = running.task.await {
+            tracing::warn!(
+                event = "tunnel", operation = "stop", tunnel = id.get(), result = ?error
+            );
+        }
+        flush(&running.stats, &running.events, id).await;
+        running.events.status(id, TunnelStatus::Stopped);
+        tracing::info!(
+            event = "tunnel",
+            operation = "stop",
+            tunnel = id.get(),
+            result = "ok"
+        );
+        Ok(())
+    }
+
+    async fn stop_connection(&self, conn: ConnectionId) {
+        let ids: Vec<TunnelId> = self
+            .running
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, running)| running.conn == conn)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Err(error) = self.stop(id).await {
+                tracing::warn!(
+                    event = "tunnel", operation = "stop_connection", connection = conn.get(),
+                    tunnel = id.get(), result = ?error
+                );
+            }
+        }
+    }
+}

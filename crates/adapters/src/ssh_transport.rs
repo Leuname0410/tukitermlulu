@@ -123,6 +123,41 @@ impl RusshTransport {
         }
     }
 
+    /// Abre un canal `direct-tcpip` sobre una conexión ya autenticada.
+    pub(crate) async fn open_direct_tcpip(
+        &self,
+        conn: ConnectionId,
+        target_host: &str,
+        target_port: u16,
+        origin_host: &str,
+        origin_port: u16,
+    ) -> Result<russh::ChannelStream<Msg>, TransportError> {
+        let connection = {
+            let connections = self.inner.connections.lock().await;
+            Arc::clone(connections.get(&conn).ok_or(TransportError::NotConnected)?)
+        };
+        let stored = connection.lock().await;
+        let channel = stored
+            .handle
+            .channel_open_direct_tcpip(
+                target_host,
+                u32::from(target_port),
+                origin_host,
+                u32::from(origin_port),
+            )
+            .await
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "tunnel",
+                    operation = "open_direct",
+                    connection = conn.get(),
+                    result = ?error
+                );
+                TransportError::Io
+            })?;
+        Ok(channel.into_stream())
+    }
+
     /// Abre un canal para un subsistema SSH, reteniendo el handle solo durante la apertura.
     pub(crate) async fn open_subsystem(
         &self,
