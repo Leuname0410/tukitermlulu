@@ -606,7 +606,7 @@ mod tests {
 
     use tauri::ipc::{Channel, InvokeResponseBody};
     use tuki_adapters::session_repository::SqliteSessionRepository;
-    use tuki_core::port_errors::{HostKeyError, KeyError, SecretError, TransportError};
+    use tuki_core::port_errors::{HostKeyError, KeyError, SecretError, TransportError, TransferError};
     use tuki_core::ports::{ChannelId, ConnectionId, HostKeyFingerprint, PtySize};
 
     use super::*;
@@ -980,6 +980,16 @@ mod tests {
         assert_eq!(kind(ConnectError::Key(KeyError::NotFound)), "io");
         assert_eq!(kind(ConnectError::Secret(SecretError::Io)), "io");
         assert_eq!(kind(ConnectError::HostKey(HostKeyError::Io)), "io");
+    }
+
+    #[test]
+    fn should_serialize_code_when_command_error_comes_from_transfer_error() {
+        let error = CommandError::from_coded("io", TransferError::LocalIo);
+
+        let json = serde_json::to_value(&error).unwrap();
+
+        assert_eq!(json["kind"], "io");
+        assert_eq!(json["code"], serde_json::json!(10_416));
     }
 
     #[test]

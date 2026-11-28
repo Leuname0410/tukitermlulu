@@ -1016,4 +1016,28 @@ mod tests {
         assert_eq!(t.state.lock().unwrap().closes, 1);
         assert!(!m.shared.state.lock().await.sessions.contains_key(&id));
     }
+
+    #[tokio::test]
+    async fn should_log_the_error_code_when_tunnel_start_fails() {
+        use std::io::{self, Write};
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::prelude::*;
+        #[derive(Clone, Default)]
+        struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+        struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+        impl Write for MemoryGuard { fn write(&mut self, buf: &[u8]) -> io::Result<usize> { self.0.lock().unwrap().extend_from_slice(buf); Ok(buf.len()) } fn flush(&mut self) -> io::Result<()> { Ok(()) } }
+        impl<'a> MakeWriter<'a> for MemoryWriter { type Writer = MemoryGuard; fn make_writer(&'a self) -> Self::Writer { MemoryGuard(Arc::clone(&self.0)) } }
+
+        let writer = MemoryWriter::default();
+        let buffer = Arc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_writer(writer).with_ansi(false).without_time().with_target(false));
+        let s = password_session(); let (ui, _rx) = events();
+        let (m, _) = setup(vec![Ok(())], HostKeyStatus::Known, Ok(()), runner(&[], &[1]), ui);
+        let guard = tracing::subscriber::set_default(subscriber);
+        tracing::callsite::rebuild_interest_cache();
+        assert_eq!(m.start(spec(1, &s), s, input(Some("pw"), None, None)).await, StartOutcome::Failed(TunnelFailure::PortInUse));
+        drop(guard);
+        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        assert!(line.contains("code=10430"), "{line}");
+    }
 }

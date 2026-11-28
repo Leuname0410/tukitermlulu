@@ -45,7 +45,50 @@ pub(crate) fn log_ui_error(scope: String, message: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_message, sanitize_scope};
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
+
+    use tracing_subscriber::fmt::MakeWriter;
+    use tracing_subscriber::prelude::*;
+
+    use super::{log_ui_error, sanitize_message, sanitize_scope};
+
+    #[derive(Clone, Default)]
+    struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+    struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+    impl Write for MemoryGuard {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> MakeWriter<'a> for MemoryWriter {
+        type Writer = MemoryGuard;
+        fn make_writer(&'a self) -> Self::Writer {
+            MemoryGuard(Arc::clone(&self.0))
+        }
+    }
+
+    /// Captura las líneas de log generadas por la acción indicada.
+    fn captured_log(action: impl FnOnce()) -> String {
+        let writer = MemoryWriter::default();
+        let buffer = Arc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
+            action();
+        });
+        String::from_utf8(buffer.lock().unwrap().clone()).unwrap()
+    }
 
     #[test]
     fn should_sanitize_invalid_scope_characters_when_processing_scope() {
@@ -79,45 +122,29 @@ mod tests {
 
     #[test]
     fn should_log_warn_when_logging_ui_error() {
-        use std::io::{self, Write};
-        use std::sync::{Arc, Mutex};
-        use tracing_subscriber::fmt::MakeWriter;
-        use tracing_subscriber::prelude::*;
-
-        #[derive(Clone, Default)]
-        struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
-        struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
-        impl Write for MemoryGuard {
-            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        impl<'a> MakeWriter<'a> for MemoryWriter {
-            type Writer = MemoryGuard;
-            fn make_writer(&'a self) -> Self::Writer {
-                MemoryGuard(Arc::clone(&self.0))
-            }
-        }
-
-        let writer = MemoryWriter::default();
-        let buffer = Arc::clone(&writer.0);
-        let subscriber = tracing_subscriber::registry().with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(writer)
-                .with_ansi(false)
-                .without_time()
-                .with_target(false),
-        );
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::callsite::rebuild_interest_cache();
-            super::log_ui_error("tabs.connect".to_owned(), "boom".to_owned());
+        let line = captured_log(|| {
+            log_ui_error("tabs.connect".to_owned(), "boom".to_owned(), None);
         });
-        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
         assert!(line.contains("ui_error"), "{line}");
         assert!(line.contains("operation"), "{line}");
+    }
+
+    #[test]
+    fn should_log_the_code_when_logging_ui_error_with_a_valid_code() {
+        let line = captured_log(|| {
+            log_ui_error("tabs.connect".to_owned(), "boom".to_owned(), Some(30_826));
+        });
+        assert!(line.contains("code=30826"), "{line}");
+    }
+
+    #[test]
+    fn should_discard_out_of_range_codes_when_logging_ui_error() {
+        for code in [9_999, 60_000] {
+            let line = captured_log(|| {
+                log_ui_error("tabs.connect".to_owned(), "boom".to_owned(), Some(code));
+            });
+            assert!(line.contains("invalid_code"), "{line}");
+            assert!(!line.contains("code="), "{line}");
+        }
     }
 }
