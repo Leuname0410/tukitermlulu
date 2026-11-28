@@ -236,7 +236,9 @@ describe("SessionForm", () => {
 
     fireEvent.click(within(form).getByRole("button", { name: "Guardar" }));
 
-    expect(await screen.findByText("El host no es válido (Error 30826)")).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Error 30826 · El host no es válido");
+    expect(within(alert).getByText("Error 30826").tagName).toBe("STRONG");
   });
 
   it("should send shell integration enabled by default and disabled when unchecked", async () => {

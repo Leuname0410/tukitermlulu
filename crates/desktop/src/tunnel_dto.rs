@@ -302,7 +302,7 @@ pub(crate) fn needs(prompt: TunnelPrompt) -> TunnelStartResponse {
 mod tests {
     use tuki_core::host::Port;
     use tuki_core::session::SessionId;
-    use tuki_core::tunnel::{BindAddress, TunnelId, TunnelKind, TunnelSpec};
+    use tuki_core::tunnel::{BindAddress, TunnelFailure, TunnelId, TunnelKind, TunnelSpec, TunnelStatus};
 
     use super::{to_dto, to_spec, LiveState, TunnelInput, TunnelStartResponse};
 
@@ -412,5 +412,19 @@ mod tests {
         }
         assert!(json.contains("\"sessionid\":3"));
         assert!(json.contains("\"status\":\"stopped\""));
+    }
+
+    #[test]
+    fn should_expose_failure_code_when_serializing_a_failed_tunnel() {
+        let live = LiveState {
+            status: TunnelStatus::Failed(TunnelFailure::InvalidKey),
+            ..LiveState::default()
+        };
+        let json = serde_json::to_value(to_dto(&spec(), live)).unwrap();
+        assert_eq!(json["failure"], "invalid_key");
+        assert_eq!(json["failureCode"], 10802);
+
+        let json = serde_json::to_value(to_dto(&spec(), LiveState::default())).unwrap();
+        assert!(json.get("failureCode").is_none());
     }
 }

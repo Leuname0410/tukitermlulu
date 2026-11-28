@@ -205,6 +205,7 @@ mod tests {
         BindAddress, RemoteBind, TunnelError, TunnelFailure, TunnelId, TunnelKind, TunnelSpec,
     };
     use crate::error::DomainError;
+    use crate::error_code::{ErrorCoded, ErrorModule};
     use crate::host::Port;
     use crate::session::SessionId;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -326,6 +327,20 @@ mod tests {
         ];
         for (error, failure) in cases {
             assert_eq!(TunnelFailure::from(&error), failure);
+        }
+    }
+
+    #[test]
+    fn should_expose_stable_codes_when_reporting_a_tunnel_failure() {
+        let cases = [
+            (TunnelFailure::Connection, 10801),
+            (TunnelFailure::InvalidKey, 10802),
+            (TunnelFailure::InvalidPassword, 10803),
+            (TunnelFailure::PortInUse, 10804),
+        ];
+        for (failure, value) in cases {
+            assert_eq!(failure.code().value(), value);
+            assert_eq!(failure.code().module(), ErrorModule::CoreTunnel);
         }
     }
 }

@@ -8,9 +8,9 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: vi.fn() }));
 
 describe("error text with codes", () => {
-  it("should append the code when one is available", () => {
-    expect(withCode("No se pudo conectar", 31001)).toBe(
-      "No se pudo conectar (Error 31001)",
+  it("should show the code first when one is available", () => {
+    expect(withCode("No se pudo conectar", 31002)).toBe(
+      "Error 31002 · No se pudo conectar",
     );
   });
 
@@ -38,9 +38,9 @@ describe("error text with codes", () => {
 });
 
 describe("errorText", () => {
-  it("should append the code when a CommandError carries one", () => {
+  it("should show the code first when a CommandError carries one", () => {
     expect(errorText({ kind: "io", message: "msg", code: 30826 }, "fallback")).toBe(
-      "msg (Error 30826)",
+      "Error 30826 · msg",
     );
   });
 

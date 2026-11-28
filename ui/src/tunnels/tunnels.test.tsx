@@ -24,6 +24,7 @@ import { TunnelsView } from "./TunnelsView";
 import {
   defaultTunnelInput,
   mergeTunnels,
+  tunnelFailureCode,
   tunnelFailureText,
   tunnelSummary,
   validateTunnelInput,
@@ -119,6 +120,13 @@ describe("tunnelModel", () => {
     expect(tunnelFailureText("invalid_key")).toBe("Llave inválida");
     expect(tunnelFailureText("invalid_password")).toBe("Contraseña incorrecta");
     expect(tunnelFailureText("port_in_use")).toBe("Puerto local en uso");
+  });
+
+  it("should expose a stable code for each tunnel failure", () => {
+    expect(tunnelFailureCode("connection")).toBe(10801);
+    expect(tunnelFailureCode("invalid_key")).toBe(10802);
+    expect(tunnelFailureCode("invalid_password")).toBe(10803);
+    expect(tunnelFailureCode("port_in_use")).toBe(10804);
   });
 
   it("should build summaries for the 3 types", () => {
@@ -284,8 +292,24 @@ describe("TunnelsView", () => {
     await waitFor(() => expect(mocks.startTunnel).toHaveBeenCalledWith(2, undefined, undefined, undefined));
     const row = sw.closest("li") ?? sw.parentElement;
     expect(row).toBeTruthy();
-    await waitFor(() => expect(within(row as HTMLElement).getByRole("alert").textContent).toContain("Llave inválida"));
+    await waitFor(() =>
+      expect(within(row as HTMLElement).getByRole("alert").textContent).toBe(
+        "Error 10802 · Llave inválida",
+      ),
+    );
     expect(screen.getByRole("switch", { name: "Activar Web" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("should show the code from the DTO when a failed tunnel is listed", async () => {
+    mocks.listTunnels.mockResolvedValue([
+      makeTunnel({ status: "failed", failure: "invalid_key", failureCode: 10802 }),
+    ]);
+
+    render(<TunnelsView sessions={sessions} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Error 10802 · Llave inválida");
+    expect(within(alert).getByText("Error 10802").tagName).toBe("STRONG");
   });
 
   it("should show LAN warning when Permitir LAN is checked", async () => {
