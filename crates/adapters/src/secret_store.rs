@@ -185,7 +185,10 @@ mod tests {
     use tuki_core::ports::{SecretKey, SecretStore, SecretString};
     use tuki_core::session::SessionId;
 
+    use keyring::Error as KeyringError;
+
     use super::InMemorySecretStore;
+    use super::map_keyring_error;
     use crate::key_loader::log_capture::{capture, run};
 
     #[test]
@@ -206,6 +209,29 @@ mod tests {
         });
         assert!(
             lines.iter().any(|line| line == "ERROR in_memory_set"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn should_log_keyring_variant_without_secret_when_error_contains_secret_bytes() {
+        let lines = capture(|| {
+            assert_eq!(
+                map_keyring_error("get", KeyringError::BadEncoding(b"hunter2".to_vec())),
+                SecretError::Io
+            );
+        });
+
+        assert!(
+            lines.iter().any(|line| line.contains("bad_encoding")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("hunter2")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("104, 117")),
             "{lines:?}"
         );
     }

@@ -103,9 +103,11 @@ pub(crate) mod log_capture {
         }
 
         fn record_str(&mut self, field: &Field, value: &str) {
-            if field.name() == "operation" {
-                let level = self.level.clone();
-                self.lines.push(format!("{level} {value}"));
+            let level = self.level.clone();
+            match field.name() {
+                "operation" => self.lines.push(format!("{level} {value}")),
+                "kind" => self.lines.push(format!("{level} kind={value}")),
+                _ => {}
             }
         }
     }
@@ -151,11 +153,13 @@ pub(crate) mod log_capture {
 
 #[cfg(test)]
 mod tests {
+    use russh::keys::Error as RusshError;
     use tuki_core::auth::KeyRef;
     use tuki_core::port_errors::KeyError;
     use tuki_core::ports::KeyLoader;
 
     use super::RusshKeyLoader;
+    use super::log_key_error;
     use super::log_capture::{capture, run};
 
     #[test]
@@ -168,5 +172,29 @@ mod tests {
             ));
         });
         assert!(lines.iter().any(|line| line == "WARN load"), "{lines:?}");
+    }
+
+    #[test]
+    fn should_log_key_error_kind_without_payload_when_error_contains_key_bytes() {
+        let error = RusshError::UnsupportedKeyType {
+            key_type_string: "hunter2".to_owned(),
+            key_type_raw: b"hunter2".to_vec(),
+        };
+        let lines = capture(|| {
+            assert_eq!(log_key_error(error), KeyError::UnsupportedFormat);
+        });
+
+        assert!(
+            lines.iter().any(|line| line.contains("unsupported_key_type")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("hunter2")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("104, 117")),
+            "{lines:?}"
+        );
     }
 }
