@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it, vi } from "vitest";
 import { logUiError } from "./api";
-import { UI_MODULE, withCode } from "./errorText";
+import { UI_MODULE, errorText, withCode } from "./errorText";
 
 vi.mock("@tauri-apps/api/core", () => ({ Channel: vi.fn(), invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -34,5 +34,26 @@ describe("error text with codes", () => {
       message: "io: fallo",
       code: 30826,
     });
+  });
+});
+
+describe("errorText", () => {
+  it("should append the code when a CommandError carries one", () => {
+    expect(errorText({ kind: "io", message: "msg", code: 30826 }, "fallback")).toBe(
+      "msg (Error 30826)",
+    );
+  });
+
+  it("should return the plain message when a CommandError has no code", () => {
+    expect(errorText({ kind: "io", message: "msg" }, "fallback")).toBe("msg");
+  });
+
+  it("should return the message of a plain Error", () => {
+    expect(errorText(new Error("boom"), "fallback")).toBe("boom");
+  });
+
+  it("should use the fallback for any other value", () => {
+    expect(errorText(null, "fallback")).toBe("fallback");
+    expect(errorText(42, "fallback")).toBe("fallback");
   });
 });

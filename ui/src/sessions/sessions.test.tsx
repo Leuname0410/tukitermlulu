@@ -226,6 +226,19 @@ describe("SessionForm", () => {
     expect(vi.mocked(logUiError)).toHaveBeenCalledWith("sessions.save", expect.any(Error));
   });
 
+  it("should show the error code when the backend rejects the save with a code", async () => {
+    const onSubmit = vi.fn(() =>
+      Promise.reject({ kind: "invalid_input", message: "El host no es válido", code: 30826 }),
+    );
+    render(<SessionForm folders={[]} onSubmit={onSubmit} onCancel={() => undefined} />);
+    const form = screen.getByRole("form", { name: "Nueva sesión" });
+    fillForm(form);
+
+    fireEvent.click(within(form).getByRole("button", { name: "Guardar" }));
+
+    expect(await screen.findByText("El host no es válido (Error 30826)")).toBeTruthy();
+  });
+
   it("should send shell integration enabled by default and disabled when unchecked", async () => {
     const onSubmit = vi.fn(() => Promise.resolve());
     render(<SessionForm folders={[]} onSubmit={onSubmit} onCancel={() => undefined} />);
