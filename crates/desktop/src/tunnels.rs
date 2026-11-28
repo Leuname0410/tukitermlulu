@@ -431,7 +431,19 @@ where
             }
             Some(entry) => {
                 let mut guard = entry.lock().await;
-                let result = self.runner.stop(id).await;
+                let result = match self.runner.stop(id).await {
+                    // Tras una caída el runner ya lo soltó; el túnel sigue siendo de la sesión.
+                    Err(TunnelError::NotFound) if guard.tunnels.contains(&id) => {
+                        info!(
+                            event = "tunnel",
+                            operation = "stop",
+                            tunnel = id.get(),
+                            result = "released_by_connection_loss"
+                        );
+                        Ok(())
+                    }
+                    other => other,
+                };
                 if let Err(error) = &result {
                     warn!(
                         event = "tunnel",
@@ -500,11 +512,13 @@ where
                 .filter_map(|id| state.specs.get(id).cloned())
                 .collect::<Vec<_>>()
         };
+        if let Some(connection) = old {
+            // Libera los listeners y el registro del runner para poder rearrancar con la nueva.
+            self.runner.stop_connection(connection).await;
+            self.close(connection, session_id).await;
+        }
         for spec in &specs {
             self.ui.status(spec.id, TunnelStatus::Reconnecting);
-        }
-        if let Some(connection) = old {
-            self.close(connection, session_id).await;
         }
         let mut attempt = 0u32;
         loop {
