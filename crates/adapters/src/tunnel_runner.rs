@@ -20,6 +20,18 @@ use tuki_core::tunnel::{
 use crate::ssh_transport::RusshTransport;
 
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
+const MAX_CONSECUTIVE_ACCEPT_FAILURES: u32 = 50;
+
+/// Actualiza el contador de fallos consecutivos de `accept` y decide si el túnel falló.
+fn accept_outcome(consecutive: u32, accepted: bool) -> (u32, bool) {
+    if accepted {
+        (0, false)
+    } else {
+        let failures = consecutive.saturating_add(1);
+        (failures, failures >= MAX_CONSECUTIVE_ACCEPT_FAILURES)
+    }
+}
 
 #[derive(Default)]
 struct Stats {
@@ -171,6 +183,16 @@ impl TunnelRunner for RusshTunnelRunner {
         spec: &TunnelSpec,
         events: Arc<dyn TunnelEvents>,
     ) -> Result<(), TunnelError> {
+        let mut running = self.running.lock().await;
+        if running.contains_key(&spec.id) {
+            tracing::warn!(
+                event = "tunnel",
+                operation = "start",
+                tunnel = spec.id.get(),
+                result = "already_running"
+            );
+            return Err(TunnelError::Bind);
+        }
         let TunnelKind::Local {
             bind,
             bind_port,
@@ -235,11 +257,13 @@ impl TunnelRunner for RusshTunnelRunner {
         let task_stats = Arc::clone(&stats);
         let id = spec.id;
         let task = tokio::spawn(async move {
+            let mut consecutive = 0;
             loop {
                 tokio::select! {
                     _ = accept_rx.changed() => break,
                     accepted = listener.accept() => match accepted {
                         Ok((stream, peer)) => {
+                            consecutive = accept_outcome(consecutive, true).0;
                             tokio::spawn(serve(
                                 transport.clone(), conn, Arc::clone(&target), stream, peer,
                                 task_events.clone(), id, task_stats.clone(), receiver.clone(),
@@ -251,13 +275,27 @@ impl TunnelRunner for RusshTunnelRunner {
                                 event = "tunnel", operation = "accept", tunnel = id.get(),
                                 result = ?error
                             );
-                            break;
+                            let (failures, should_fail) = accept_outcome(consecutive, false);
+                            consecutive = failures;
+                            if should_fail {
+                                if !failed.swap(true, Ordering::SeqCst) {
+                                    task_events.status(
+                                        id,
+                                        TunnelStatus::Failed(TunnelFailure::Connection),
+                                    );
+                                }
+                                break;
+                            }
+                            tokio::select! {
+                                _ = accept_rx.changed() => break,
+                                _ = tokio::time::sleep(ACCEPT_RETRY_DELAY) => {}
+                            }
                         }
                     },
                 }
             }
         });
-        self.running.lock().await.insert(
+        running.insert(
             spec.id,
             Running {
                 conn,
