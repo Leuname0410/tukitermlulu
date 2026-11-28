@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from "react";
-import { isCommandError, sftpChmod } from "../lib/api";
+import { isCommandError, logUiError, sftpChmod } from "../lib/api";
 
 export interface PermissionsDialogProps {
   connectionId: number;
@@ -99,6 +99,7 @@ export function PermissionsDialog({
       onSaved();
       onClose();
     } catch (cause) {
+      logUiError("sftp.chmod", cause);
       onError(errorText(cause));
     }
   }

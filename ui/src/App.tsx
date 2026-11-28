@@ -9,6 +9,7 @@ import {
   isCommandError,
   listFolders,
   listSessions,
+  logUiError,
   saveFolder as apiSaveFolder,
   updateSession as apiUpdateSession,
   type FolderDto,
@@ -54,7 +55,8 @@ export default function App(): JSX.Element {
       const [nextSessions, nextFolders] = await Promise.all([listSessions(), listFolders()]);
       setSessions(nextSessions);
       setFolders(nextFolders);
-    } catch {
+    } catch (error) {
+      logUiError("app.reloadSessions", error);
       // Sin backend la barra lateral se muestra vacía, sin interrumpir las pestañas.
     }
   }, []);
@@ -118,7 +120,8 @@ export default function App(): JSX.Element {
         .then(() => {
           void reload();
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          logUiError("app.saveSavedPassword", error);
           // Si falla el guardado se conserva la contraseña anterior.
         });
     }
@@ -163,7 +166,8 @@ export default function App(): JSX.Element {
     try {
       await apiDuplicateSession(session.id);
       await reload();
-    } catch {
+    } catch (error) {
+      logUiError("app.duplicateSession", error);
       // Un fallo al duplicar deja la lista tal cual.
     }
   }
@@ -172,7 +176,8 @@ export default function App(): JSX.Element {
     try {
       await apiDeleteSession(session.id);
       await reload();
-    } catch {
+    } catch (error) {
+      logUiError("app.deleteSession", error);
       // Un fallo al borrar deja la lista tal cual.
     }
   }
@@ -181,7 +186,8 @@ export default function App(): JSX.Element {
     try {
       await apiSaveFolder(input);
       await reload();
-    } catch {
+    } catch (error) {
+      logUiError("app.saveFolder", error);
       // Un fallo al guardar la carpeta deja la lista tal cual.
     }
   }
@@ -190,7 +196,8 @@ export default function App(): JSX.Element {
     try {
       await apiDeleteFolder(id);
       await reload();
-    } catch {
+    } catch (error) {
+      logUiError("app.deleteFolder", error);
       // Un fallo al borrar la carpeta deja la lista tal cual.
     }
   }
@@ -201,6 +208,7 @@ export default function App(): JSX.Element {
       const path = await apiExportDiagnostics();
       setDiagnosticResult({ kind: "ok", path });
     } catch (error) {
+      logUiError("app.exportDiagnostics", error);
       const message = isCommandError(error)
         ? error.message
         : error instanceof Error

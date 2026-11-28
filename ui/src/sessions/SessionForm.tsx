@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent, type JSX } from "react";
 import {
   isCommandError,
+  logUiError,
   type CommandError,
   type FolderDto,
   type PasswordInput,
@@ -82,6 +83,7 @@ export function SessionForm(props: SessionFormProps): JSX.Element {
     try {
       await props.onSubmit(input, passwordInput);
     } catch (cause: unknown) {
+      logUiError("sessions.save", cause);
       setError(
         isCommandError(cause) ? cause : { kind: "io", message: "No se pudo guardar la sesión" },
       );

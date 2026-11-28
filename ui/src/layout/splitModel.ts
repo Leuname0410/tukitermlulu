@@ -1,3 +1,5 @@
+import { logUiError } from "../lib/api";
+
 export const DEFAULT_SIDEBAR_WIDTH = 280;
 export const MIN_SIDEBAR_WIDTH = 180;
 export const SIDEBAR_WIDTH_RATIO_MAX = 0.6;
@@ -32,7 +34,8 @@ export function loadWidth(sessionId?: number): number {
       return DEFAULT_SIDEBAR_WIDTH;
     }
     return parsed;
-  } catch {
+  } catch (error) {
+    logUiError("layout.loadWidth", error);
     return DEFAULT_SIDEBAR_WIDTH;
   }
 }
@@ -40,7 +43,8 @@ export function loadWidth(sessionId?: number): number {
 export function saveWidth(sessionId: number | undefined, width: number): void {
   try {
     window.localStorage.setItem(storageKey(sessionId), String(width));
-  } catch {
+  } catch (error) {
+    logUiError("layout.saveWidth", error);
     // localStorage no disponible: mantener valor por defecto en memoria.
   }
 }

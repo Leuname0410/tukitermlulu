@@ -4,6 +4,7 @@ import {
   downloadsDir,
   enqueueDownload,
   isCommandError,
+  logUiError,
   sftpMkdir,
   sftpRemove,
   sftpRename,
@@ -65,12 +66,13 @@ export function EntryMenu({
     };
   }, []);
 
-  async function run(action: () => Promise<void>): Promise<void> {
+  async function run(operation: string, action: () => Promise<void>): Promise<void> {
     try {
       await action();
       onRefresh();
       onClose();
     } catch (cause) {
+      logUiError(operation, cause);
       onError(errorText(cause));
       onClose();
     }
@@ -79,7 +81,7 @@ export function EntryMenu({
   function download(): void {
     const target = entry;
     if (target === undefined || target.isDir) return;
-    void run(async () => {
+    void run("sftp.download", async () => {
       const localDir = await downloadsDir();
       await enqueueDownload(connectionId, target.path, localDir);
     });
@@ -101,22 +103,25 @@ export function EntryMenu({
       if (target === undefined) return;
       const parent = parentPath(target.path);
       const to = parent === null ? candidate : joinPath(parent, candidate);
-      void run(() => sftpRename(connectionId, target.path, to));
+      void run("sftp.rename", () => sftpRename(connectionId, target.path, to));
       return;
     }
     if (form === "mkdir") {
-      void run(() => sftpMkdir(connectionId, joinPath(directory, candidate)));
+      void run("sftp.mkdir", () => sftpMkdir(connectionId, joinPath(directory, candidate)));
     }
   }
 
   function remove(): void {
     const target = entry;
     if (target === undefined || !window.confirm(`¿Borrar ${target.name}?`)) return;
-    void run(() => sftpRemove(connectionId, target.path));
+    void run("sftp.remove", () => sftpRemove(connectionId, target.path));
   }
 
   function copyPath(): void {
-    void navigator.clipboard.writeText(path).catch((cause: unknown) => onError(errorText(cause)));
+    void navigator.clipboard.writeText(path).catch((cause: unknown) => {
+      logUiError("sftp.copyPath", cause);
+      onError(errorText(cause));
+    });
     onClose();
   }
 
