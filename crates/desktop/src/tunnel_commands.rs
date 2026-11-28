@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::State;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use tuki_adapters::key_loader::RusshKeyLoader;
 use tuki_adapters::known_hosts::FileHostKeyVerifier;
 use tuki_adapters::secret_store::KeyringSecretStore;
@@ -69,6 +69,32 @@ async fn find_spec(
         .into_iter()
         .find(|spec| spec.id == id)
         .ok_or_else(|| CommandError::not_found("tunnel not found"))
+}
+
+/// Publica el apagado; un túnel nunca registrado ya está detenido y no es un error.
+fn finish_stop(
+    events: &dyn TunnelEvents,
+    tunnel_id: TunnelId,
+    id: u64,
+    result: Result<(), TunnelError>,
+) -> Result<(), CommandError> {
+    match result {
+        Ok(()) => {}
+        Err(TunnelError::NotFound) => {
+            debug!(
+                event = "tunnel",
+                operation = "stop",
+                tunnel = id,
+                result = "unknown"
+            );
+        }
+        Err(error) => {
+            warn!(event = "tunnel", operation = "stop", tunnel = id, ?error);
+            return Err(CommandError::new("io", error));
+        }
+    }
+    events.status(tunnel_id, TunnelStatus::Stopped);
+    Ok(())
 }
 
 /// Datos opcionales del arranque; los secretos se descartan al construir el dominio.
@@ -279,11 +305,30 @@ pub(crate) async fn tunnel_stop(
     id: u64,
 ) -> Result<(), CommandError> {
     let tunnel_id = TunnelId::new(id);
-    manager.stop(tunnel_id).await.map_err(|error| {
-        warn!(event = "tunnel", operation = "stop", tunnel = id, ?error);
-        CommandError::new("io", error)
-    })?;
+    let result = manager.stop(tunnel_id).await;
+    finish_stop(emitter.as_ref(), tunnel_id, id, result)
+}
+
+/// Cancela un prompt descartando toda la conexión compartida de su sesión.
+#[tauri::command]
+pub(crate) async fn tunnel_cancel(
+    state: State<'_, AppState>,
+    manager: State<'_, Arc<DesktopTunnelManager>>,
+    emitter: State<'_, Arc<TunnelEmitter>>,
+    id: u64,
+) -> Result<(), CommandError> {
+    let tunnel_id = TunnelId::new(id);
+    let spec = find_spec(&state.repository, tunnel_id).await?;
+    let session = spec.session;
+    manager.discard_session(session).await;
     emitter.status(tunnel_id, TunnelStatus::Stopped);
+    info!(
+        event = "tunnel",
+        operation = "cancel",
+        tunnel = id,
+        session = session.get(),
+        result = "discarded"
+    );
     Ok(())
 }
 

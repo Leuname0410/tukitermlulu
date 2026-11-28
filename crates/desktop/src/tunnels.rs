@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Weak};
 
 use tokio::sync::{Mutex, Notify};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use tuki_application::establish_connection::{
     ConnectError, EstablishConnection, EstablishOutcome, EstablishRequest,
 };
@@ -225,6 +225,11 @@ where
     /// Apaga un túnel y cierra la conexión cuando no queda ninguno en la sesión.
     pub async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> {
         self.shared.stop(id).await
+    }
+
+    /// Descarta la conexión de una sesión al cancelar un prompt de sus túneles.
+    pub async fn discard_session(&self, session: SessionId) {
+        self.shared.discard_session(session).await
     }
 }
 
@@ -478,6 +483,59 @@ where
             session = session_id.get(), result = ?result
         );
         result
+    }
+
+    /// Cancela el prompt de una sesión: olvida secretos y, sin túneles vivos, suelta la conexión.
+    async fn discard_session(&self, session_id: SessionId) {
+        let entry = {
+            let state = self.state.lock().await;
+            state.sessions.get(&session_id).cloned()
+        };
+        let Some(entry) = entry else {
+            debug!(
+                event = "tunnel",
+                operation = "cancel",
+                session = session_id.get(),
+                result = "unknown"
+            );
+            return;
+        };
+        let (connection, active) = {
+            let mut guard = entry.lock().await;
+            guard.generation += 1;
+            guard.cancel.notify_waiters();
+            guard.reconnecting = false;
+            // Un secreto tecleado para un prompt cancelado nunca se reutiliza.
+            guard.password = None;
+            guard.passphrase = None;
+            guard.approved_fingerprint = None;
+            let active = !guard.tunnels.is_empty();
+            (
+                if active {
+                    None
+                } else {
+                    guard.connection.take()
+                },
+                active,
+            )
+        };
+        if let Some(connection) = connection {
+            self.runner.stop_connection(connection).await;
+            self.close(connection, session_id).await;
+        }
+        if !active {
+            self.remove_session(session_id, &entry).await;
+        }
+        info!(
+            event = "tunnel",
+            operation = "cancel",
+            session = session_id.get(),
+            result = if active {
+                "secrets_discarded"
+            } else {
+                "discarded"
+            }
+        );
     }
 
     async fn on_connection_failure(&self, id: TunnelId, events: Arc<dyn TunnelEvents>) {

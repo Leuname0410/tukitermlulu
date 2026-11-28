@@ -644,6 +644,11 @@ export async function stopTunnel(id: number): Promise<void> {
   await invoke("tunnel_stop", { id });
 }
 
+/** Cancela un prompt y descarta la conexión compartida de su sesión. */
+export async function cancelTunnel(id: number): Promise<void> {
+  await invoke("tunnel_cancel", { id });
+}
+
 /** Devuelve el directorio inicial de SFTP de la conexión indicada. */
 export async function sftpHome(connectionId: number): Promise<string> {
   return readString(await invoke<unknown>("sftp_home", { connectionId }), "home");

@@ -107,6 +107,7 @@ fn main() {
             tunnel_delete,
             tunnel_start,
             tunnel_stop,
+            crate::tunnel_commands::tunnel_cancel,
             sftp_home,
             sftp_list,
             sftp_mkdir,

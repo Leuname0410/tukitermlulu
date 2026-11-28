@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from "react";
 import {
+  cancelTunnel,
   deleteTunnel,
   listTunnels,
   logUiError,
@@ -104,7 +105,17 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
     }
   }
 
-  function closePrompt(): void { setPrompt(null); setApprovedFingerprint(undefined); }
+  async function closePrompt(): Promise<void> {
+    const id = prompt?.tunnelId;
+    setPrompt(null);
+    setApprovedFingerprint(undefined);
+    if (id === undefined) return;
+    try {
+      await cancelTunnel(id);
+    } catch (err) {
+      logUiError("tunnels.cancel", err);
+    }
+  }
 
   async function submitSecret(value: string): Promise<void> {
     if (!prompt) return;
@@ -149,13 +160,13 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
         onCancelEdit={() => setEditing(null)}
       />
       {prompt?.kind === "password" && (
-        <SecretDialog kind="password" offerRemember={false} onSubmit={(v) => void submitSecret(v)} onCancel={closePrompt} />
+        <SecretDialog kind="password" offerRemember={false} onSubmit={(v) => void submitSecret(v)} onCancel={() => void closePrompt()} />
       )}
       {prompt?.kind === "passphrase" && (
-        <SecretDialog kind="passphrase" offerRemember={false} onSubmit={(v) => void submitSecret(v)} onCancel={closePrompt} />
+        <SecretDialog kind="passphrase" offerRemember={false} onSubmit={(v) => void submitSecret(v)} onCancel={() => void closePrompt()} />
       )}
       {prompt?.kind === "host_key" && (
-        <HostKeyDialog host={promptHost} fingerprint={prompt.fingerprint} changed={false} onAccept={() => void acceptHostKey()} onCancel={closePrompt} />
+        <HostKeyDialog host={promptHost} fingerprint={prompt.fingerprint} changed={false} onAccept={() => void acceptHostKey()} onCancel={() => void closePrompt()} />
       )}
     </section>
   );
