@@ -155,3 +155,36 @@ impl HostKeyVerifier for FileHostKeyVerifier {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+    use tuki_core::host::{Host, Hostname, Port, Username};
+    use tuki_core::port_errors::HostKeyError;
+    use tuki_core::ports::{HostKeyFingerprint, HostKeyVerifier};
+
+    use super::FileHostKeyVerifier;
+    use crate::key_loader::log_capture::{capture, run};
+
+    #[test]
+    fn should_log_warn_when_known_hosts_read_fails() {
+        let dir = tempdir().unwrap();
+        let verifier = FileHostKeyVerifier::new(dir.path());
+        let host = Host {
+            hostname: Hostname::new("example.com").unwrap(),
+            port: Port::new(22).unwrap(),
+            username: Username::new("alice").unwrap(),
+        };
+        let fingerprint = HostKeyFingerprint::new("SHA256:abc").unwrap();
+        let lines = capture(|| {
+            assert_eq!(
+                run(verifier.verify(&host, &fingerprint)),
+                Err(HostKeyError::Io)
+            );
+        });
+        assert!(
+            lines.iter().any(|line| line == "WARN verify_read"),
+            "{lines:?}"
+        );
+    }
+}

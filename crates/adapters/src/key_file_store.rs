@@ -117,3 +117,24 @@ fn to_key_ref(path: &Path) -> Result<KeyRef, KeyError> {
     let path = path.to_str().ok_or(KeyError::Io)?;
     KeyRef::new(path).map_err(|_| KeyError::Io)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use tuki_core::port_errors::KeyError;
+
+    use super::to_key_ref;
+    use crate::key_loader::log_capture::capture;
+
+    #[test]
+    fn should_log_warn_when_key_reference_is_invalid() {
+        let lines = capture(|| {
+            assert_eq!(to_key_ref(Path::new("")), Err(KeyError::Io));
+        });
+        assert!(
+            lines.iter().any(|line| line == "WARN to_key_ref"),
+            "{lines:?}"
+        );
+    }
+}

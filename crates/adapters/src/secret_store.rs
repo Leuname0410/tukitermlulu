@@ -107,3 +107,37 @@ impl SecretStore for KeyringSecretStore {
         .map_err(|_| SecretError::Io)?
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use tuki_core::port_errors::SecretError;
+    use tuki_core::ports::{SecretKey, SecretStore, SecretString};
+    use tuki_core::session::SessionId;
+
+    use super::InMemorySecretStore;
+    use crate::key_loader::log_capture::{capture, run};
+
+    #[test]
+    fn should_log_error_when_in_memory_lock_is_poisoned() {
+        let store = InMemorySecretStore::default();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = store.values.lock().unwrap();
+            panic!("envenenar");
+        }));
+        let key = SecretKey {
+            session: SessionId::new(1),
+        };
+        let lines = capture(|| {
+            assert_eq!(
+                run(store.set(&key, &SecretString::new("valor"))),
+                Err(SecretError::Io)
+            );
+        });
+        assert!(
+            lines.iter().any(|line| line == "ERROR in_memory_set"),
+            "{lines:?}"
+        );
+    }
+}

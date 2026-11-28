@@ -1034,4 +1034,18 @@ mod tests {
             .expect("manipular fila");
         assert_eq!(repo.list_tunnels(None).await, Err(RepositoryError::Io));
     }
+
+    #[test]
+    fn should_log_warn_when_converting_out_of_range_id() {
+        use super::id_to_db;
+        use crate::key_loader::log_capture::capture;
+
+        let lines = capture(|| {
+            assert_eq!(id_to_db(u64::MAX), Err(RepositoryError::Io));
+        });
+        assert!(
+            lines.iter().any(|line| line == "WARN id_to_db"),
+            "{lines:?}"
+        );
+    }
 }
