@@ -7,7 +7,7 @@
 El primer ítem del backlog post-v1 son los túneles local, remoto y dinámico, al estilo de MobaXterm. Comparten la conexión SSH ya autenticada de la pestaña.
 
 ## Decisión
-1. **Puerto en `core`:** `PortForwarder`, con tres operaciones:
+1. **Puerto en `core`:** `TunnelRunner` (`start(conn, spec, events) -> TunnelId`, `stop(id)`) + `TunnelEvents` (estado y bytes). Los streams, `TcpListener` y `copy_bidirectional` viven solo en adapters; `core` no ve tipos de tokio. Descartado un puerto de bajo nivel con estas operaciones:
    - `open_direct(conn, host, port, origin) -> stream`;
    - `request_remote(conn, bind, port) -> bound_port`;
    - `cancel_remote(conn, bind, port)`.

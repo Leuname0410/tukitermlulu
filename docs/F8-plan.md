@@ -22,15 +22,14 @@ Hay dos diálogos que no son errores y se mantienen, porque ya existen y protege
 
 | Ticket | Alcance | Capa | Depende de |
 |---|---|---|---|
-| T-40a | Dominio `TunnelSpec` (`Local`, `Remote`, `Dynamic`) con validación (puertos 1–65535, bind en loopback por defecto, `allow_lan` explícito), `TunnelError` de cara al usuario (`Connection`, `InvalidKey`, `InvalidPassword`) + puerto `PortForwarder` | core | F7 |
-| T-40b | `PortForwarder` para `RusshTransport`: `direct-tcpip` → stream. Integración: túnel a `127.0.0.1:22` del contenedor que lee el banner `SSH-2.0` | adapters | T-40a |
-| T-40c | `LocalForwarder` (`TcpListener` + `copy_bidirectional` por conexión, parada limpia, contadores) + casos de uso `StartTunnel`/`StopTunnel`/`ListTunnels` | adapters + application | T-40b |
-| T-40d | `TunnelConnections`: conexión SSH en segundo plano por sesión (reutiliza el caso de uso de conexión y la autenticación existentes), compartida por sus túneles, con reconexión con backoff y cierre con el último túnel. Mapeo de cualquier error a los 3 de `TunnelError`. Integración: matar la conexión → reconecta y el túnel vuelve a funcionar | application + adapters | T-40c |
-| T-40e | Túnel remoto: `tcpip-forward` + enrutado de `forwarded-tcpip` desde el `Handler`, rechazando lo no registrado. Integración: `nc` dentro del contenedor → eco local | adapters | T-40d |
-| T-40f | Túnel dinámico: SOCKS5 mínimo (sin auth, solo CONNECT, IPv4/IPv6/dominio). Parser puro + integración | adapters | T-40d |
-| T-40g | Persistencia: tabla `tunnels` (SQLite v3) ligada a la sesión, con `auto_start` | core + adapters | T-40a |
-| T-40h | Desktop: comandos `tunnel_*` + evento `tunnels` (estado y bytes, con throttle de 500 ms) + `auto_start` al abrir la app. Al evento solo llegan los 3 errores | desktop | T-40e, T-40f, T-40g |
-| T-40i | UI de un clic: vista "Túneles" con una lista. Cada fila tiene el nombre, la sesión, `local:puerto → destino`, un interruptor ON/OFF y un punto de estado (gris, verde, ámbar al reconectar, rojo con el mensaje de error). El formulario es corto: sesión (desplegable), tipo, puerto local y destino; los valores por defecto se rellenan solos | ui | T-40h |
+| T-40a | Dominio `TunnelSpec` (`Local`, `Remote`, `Dynamic`) con validación, `TunnelId`, `TunnelStatus`, `TunnelError` + puertos `TunnelRunner` (start/stop) y `TunnelEvents` (estado y bytes) | core | F7 |
+| T-40b | `RusshTunnelRunner`, túnel **local**: `TcpListener` + `direct-tcpip` + `copy_bidirectional` por conexión, parada limpia y contadores. Integración: túnel a `127.0.0.1:22` del contenedor que lee el banner `SSH-2.0` | adapters | T-40a |
+| T-40c | Túnel **remoto**: `tcpip-forward` + enrutado de `forwarded-tcpip` desde el `Handler`, rechazando lo no registrado. Integración: `nc` dentro del contenedor → eco local | adapters | T-40b |
+| T-40d | Túnel **dinámico**: SOCKS5 mínimo (sin auth, solo CONNECT, IPv4/IPv6/dominio). Parser puro + integración | adapters | T-40b |
+| T-40e | `EstablishConnection` (connect + verificar huella + auth, extraído de `ConnectSession`, que pasa a usarlo) + `TunnelConnections`: conexión en segundo plano por sesión, compartida, con reconexión con backoff 1→30 s y cierre con el último túnel. Casos de uso `StartTunnel`/`StopTunnel`/`ListTunnels` | application | T-40c, T-40d |
+| T-40f | Persistencia: tabla `tunnels` (SQLite v3) ligada a la sesión, con `auto_start` y borrado en cascada | core + adapters | T-40a |
+| T-40g | Desktop: comandos `tunnel_*` + evento `tunnels` (throttle de 500 ms) + `auto_start` al abrir la app. Al evento solo llegan los errores de cara al usuario | desktop | T-40e, T-40f |
+| T-40h | UI de un clic (vista "Túneles": lista, interruptor ON/OFF, punto de estado y formulario corto) | ui | T-40g |
 
 ## Regla de logs (humano, 2026-11-27; obligatoria desde F8)
 Todo error capturado se registra; **ningún catch sin log**:
