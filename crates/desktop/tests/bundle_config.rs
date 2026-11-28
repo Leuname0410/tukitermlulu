@@ -104,3 +104,30 @@ fn should_expose_bundle_metadata_when_reading_tauri_config() {
             >= 5
     );
 }
+
+#[test]
+fn should_match_cargo_version_when_reading_tauri_config() {
+    let config = tauri_config();
+    let version = field(&config, &["version"])
+        .as_str()
+        .expect("version debe ser texto");
+
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn should_be_numeric_four_part_version_when_reading_wix_config() {
+    let bundle = bundle_config();
+    let version = field(&bundle, &["windows", "wix", "version"])
+        .as_str()
+        .expect("wix.version debe ser texto");
+
+    let parts: Vec<&str> = version.split('.').collect();
+    assert_eq!(parts.len(), 4, "wix.version debe tener 4 partes");
+    assert!(
+        parts
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|digit| digit.is_ascii_digit())),
+        "wix.version debe ser numérico"
+    );
+}
