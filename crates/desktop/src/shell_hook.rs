@@ -196,6 +196,7 @@ mod tests {
                 .with_target(false),
         );
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

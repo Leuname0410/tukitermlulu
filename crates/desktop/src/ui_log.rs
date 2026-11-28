@@ -113,6 +113,7 @@ mod tests {
                 .with_target(false),
         );
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             super::log_ui_error("tabs.connect".to_owned(), "boom".to_owned());
         });
         let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();

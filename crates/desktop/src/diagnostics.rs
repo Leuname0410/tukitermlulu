@@ -436,6 +436,7 @@ mod tests {
                 .with_target(false),
         );
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             let result = build_report("1", "os", "arch", &dir, 2000);
             assert!(result.is_err());
         });

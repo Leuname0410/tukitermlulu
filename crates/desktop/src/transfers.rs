@@ -718,6 +718,7 @@ mod tests {
                 .with_target(false),
         );
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             block_on(async {
                 let handle = tokio::spawn(transfer_worker(
                     Arc::clone(&queue),

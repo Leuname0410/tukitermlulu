@@ -1047,6 +1047,7 @@ mod tests {
                 .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG),
         );
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             sink.data(b"\x1b]7;file:///tmp\x07");
         });
         let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();

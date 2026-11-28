@@ -150,7 +150,10 @@ mod tests {
                 .without_time()
                 .with_target(false),
         );
-        tracing::subscriber::with_default(subscriber, emit);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
+            emit();
+        });
         String::from_utf8(buffer.lock().unwrap().clone()).unwrap()
     }
 

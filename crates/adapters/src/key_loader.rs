@@ -177,14 +177,27 @@ pub(crate) mod log_capture {
         }
         fn enter(&self, _: &Id) {}
         fn exit(&self, _: &Id) {}
+
+        fn register_callsite(
+            &self,
+            _: &'static Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::sometimes()
+        }
+
+        fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+            Some(tracing::level_filters::LevelFilter::TRACE)
+        }
     }
 
     /// Ejecuta `emit` con un subscriber local y devuelve los eventos capturados.
     pub(crate) fn capture(emit: impl FnOnce()) -> Vec<String> {
         let subscriber = LogCapture::default();
         let lines = Arc::clone(&subscriber.0);
-        tracing::callsite::rebuild_interest_cache();
-        tracing::subscriber::with_default(subscriber, emit);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
+            emit();
+        });
         lines.lock().unwrap().clone()
     }
 
