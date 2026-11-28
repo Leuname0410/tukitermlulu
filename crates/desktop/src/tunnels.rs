@@ -10,7 +10,7 @@ use tuki_application::establish_connection::{
     ConnectError, EstablishConnection, EstablishOutcome, EstablishRequest,
 };
 use tuki_application::tunnel_policy::{
-    ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome,
+    ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome, prompt_for_error,
 };
 use tuki_core::error_code::ErrorCoded;
 use tuki_core::port_errors::TunnelError;
@@ -334,12 +334,24 @@ where
                     Err(ConnectionFailure::Failed(TunnelFailure::Connection, None))
                 }
             },
-            Err(error) => match classify(&error, &session.auth) {
-                TunnelDecision::Retry => Err(ConnectionFailure::Retry(error)),
-                TunnelDecision::Fail(failure) => {
-                    Err(ConnectionFailure::Failed(failure, Some(error)))
+            Err(error) => {
+                if let Some(prompt) = prompt_for_error(&error) {
+                    info!(
+                        event = "tunnel",
+                        operation = "establish",
+                        session = session.id.get(),
+                        result = "needs",
+                        ?prompt
+                    );
+                    return Err(ConnectionFailure::Needs(prompt));
                 }
-            },
+                match classify(&error, &session.auth) {
+                    TunnelDecision::Retry => Err(ConnectionFailure::Retry(error)),
+                    TunnelDecision::Fail(failure) => {
+                        Err(ConnectionFailure::Failed(failure, Some(error)))
+                    }
+                }
+            }
         }
     }
 

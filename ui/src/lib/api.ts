@@ -141,7 +141,7 @@ export interface TunnelDto {
 
 export type TunnelStartResponse =
   | { kind: "started" }
-  | { kind: "needs"; prompt: "host_key" | "password" | "passphrase"; fingerprint?: string }
+  | { kind: "needs"; prompt: "host_key" | "host_key_changed" | "password" | "passphrase"; fingerprint?: string }
   | { kind: "failed"; failure: TunnelFailure };
 
 export interface EntryDto {
@@ -429,7 +429,12 @@ function parseTunnelStart(value: unknown): TunnelStartResponse {
       return { kind: "started" };
     case "needs": {
       const prompt = response.prompt;
-      if (prompt !== "host_key" && prompt !== "password" && prompt !== "passphrase") {
+      if (
+        prompt !== "host_key" &&
+        prompt !== "host_key_changed" &&
+        prompt !== "password" &&
+        prompt !== "passphrase"
+      ) {
         throw new Error("El backend devolvió una petición de túnel inválida");
       }
       const fingerprint = readOptionalStringField(response.fingerprint, "fingerprint");

@@ -79,12 +79,15 @@ export function TabPrompt({
   }
 
   if (status.kind === "error" && status.error.kind === "host_key_changed") {
+    const fingerprint = status.error.fingerprint ?? "";
     return (
       <HostKeyDialog
         host={tab.target.host}
-        fingerprint={status.error.fingerprint ?? ""}
+        fingerprint={fingerprint}
         changed
-        onAccept={() => undefined}
+        onAccept={() => {
+          void controller.connect({ approvedFingerprint: fingerprint }, DEFAULT_SIZE);
+        }}
         onCancel={closeHostDialog}
       />
     );

@@ -282,6 +282,10 @@ pub(crate) fn needs(prompt: TunnelPrompt) -> TunnelStartResponse {
             prompt: "host_key",
             fingerprint: Some(fingerprint.as_str().to_owned()),
         },
+        TunnelPrompt::HostKeyChanged(fingerprint) => TunnelStartResponse::Needs {
+            prompt: "host_key_changed",
+            fingerprint: Some(fingerprint.as_str().to_owned()),
+        },
         TunnelPrompt::Password => TunnelStartResponse::Needs {
             prompt: "password",
             fingerprint: None,

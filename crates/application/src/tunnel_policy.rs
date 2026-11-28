@@ -36,6 +36,7 @@ pub enum TunnelDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TunnelPrompt {
     HostKey(HostKeyFingerprint),
+    HostKeyChanged(HostKeyFingerprint),
     Password,
     Passphrase,
 }
@@ -73,10 +74,20 @@ pub fn classify(error: &ConnectError, auth: &AuthMethod) -> TunnelDecision {
             AuthMethod::PublicKey { .. } => TunnelFailure::InvalidKey,
         },
         ConnectError::Key(_) => TunnelFailure::InvalidKey,
-        // HostKeyChanged, Secret, HostKey y el resto de transportes son definitivos (ADR-005).
+        // Secret, HostKey y el resto de transportes son definitivos (ADR-005).
         _ => TunnelFailure::Connection,
     };
     TunnelDecision::Fail(failure)
+}
+
+/// Extrae el dato que el usuario debe aprobar explícitamente ante un error de conexión.
+pub fn prompt_for_error(error: &ConnectError) -> Option<TunnelPrompt> {
+    match error {
+        ConnectError::HostKeyChanged { fingerprint } => {
+            Some(TunnelPrompt::HostKeyChanged(fingerprint.clone()))
+        }
+        _ => None,
+    }
 }
 
 /// Extrae, si hace falta, el dato que la UI debe pedir antes de reintentar.

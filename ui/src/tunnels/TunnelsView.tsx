@@ -26,7 +26,8 @@ interface Props {
 type Prompt =
   | { kind: "password"; tunnelId: number }
   | { kind: "passphrase"; tunnelId: number }
-  | { kind: "host_key"; tunnelId: number; fingerprint: string };
+  | { kind: "host_key"; tunnelId: number; fingerprint: string }
+  | { kind: "host_key_changed"; tunnelId: number; fingerprint: string };
 
 export function TunnelsView({ sessions }: Props): JSX.Element {
   const [tunnels, setTunnels] = useState<readonly TunnelDto[]>([]);
@@ -72,7 +73,7 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
     try {
       const res: TunnelStartResponse = await startTunnel(id, secrets.password, secrets.passphrase, secrets.approvedFingerprint);
       if (res.kind === "needs") {
-        if (res.prompt === "host_key") setPrompt({ kind: "host_key", tunnelId: id, fingerprint: res.fingerprint ?? "" });
+        if (res.prompt === "host_key" || res.prompt === "host_key_changed") setPrompt({ kind: res.prompt, tunnelId: id, fingerprint: res.fingerprint ?? "" });
         else if (res.prompt === "password") setPrompt({ kind: "password", tunnelId: id });
         else setPrompt({ kind: "passphrase", tunnelId: id });
         return;
@@ -126,7 +127,7 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
   }
 
   async function acceptHostKey(): Promise<void> {
-    if (!prompt || prompt.kind !== "host_key") return;
+    if (!prompt || (prompt.kind !== "host_key" && prompt.kind !== "host_key_changed")) return;
     setApprovedFingerprint(prompt.fingerprint);
     const id = prompt.tunnelId;
     setPrompt(null);
@@ -165,8 +166,8 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
       {prompt?.kind === "passphrase" && (
         <SecretDialog kind="passphrase" offerRemember={false} onSubmit={(v) => void submitSecret(v)} onCancel={() => void closePrompt()} />
       )}
-      {prompt?.kind === "host_key" && (
-        <HostKeyDialog host={promptHost} fingerprint={prompt.fingerprint} changed={false} onAccept={() => void acceptHostKey()} onCancel={() => void closePrompt()} />
+      {(prompt?.kind === "host_key" || prompt?.kind === "host_key_changed") && prompt && (
+        <HostKeyDialog host={promptHost} fingerprint={prompt.fingerprint} changed={prompt.kind === "host_key_changed"} onAccept={() => void acceptHostKey()} onCancel={() => void closePrompt()} />
       )}
     </section>
   );

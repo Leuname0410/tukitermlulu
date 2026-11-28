@@ -17,6 +17,7 @@ export function HostKeyDialog({
   onCancel,
 }: HostKeyDialogProps): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const onCancelRef = useRef(onCancel);
 
   useEffect(() => {
@@ -43,6 +44,12 @@ export function HostKeyDialog({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (changed) {
+      closeRef.current?.focus();
+    }
+  }, [changed]);
+
   return (
     <dialog
       ref={dialogRef}
@@ -53,15 +60,22 @@ export function HostKeyDialog({
       }}
     >
       {changed ? (
-        <p>La huella del host cambió</p>
+        <p role="alert">
+          <strong>La huella del host cambió</strong>. Puede ser un ataque o una reinstalación del servidor.
+        </p>
       ) : (
         <p>¿Confiar en la huella de {host}?</p>
       )}
       <p>{fingerprint}</p>
       {changed ? (
-        <button type="button" onClick={onCancel}>
-          Cerrar
-        </button>
+        <>
+          <button type="button" ref={closeRef} onClick={onCancel}>
+            Cerrar
+          </button>
+          <button type="button" onClick={onAccept}>
+            Reconectar y confiar en la nueva huella
+          </button>
+        </>
       ) : (
         <>
           <button type="button" onClick={onAccept}>
