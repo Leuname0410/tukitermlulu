@@ -7,15 +7,15 @@ use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex, Notify};
 use tracing::{info, warn};
 use tuki_application::establish_connection::{
-    EstablishConnection, EstablishOutcome, EstablishRequest,
+    ConnectError, EstablishConnection, EstablishOutcome, EstablishRequest,
 };
 use tuki_application::tunnel_policy::{
     ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome,
 };
 use tuki_core::port_errors::TunnelError;
 use tuki_core::ports::{
-    HostKeyFingerprint, HostKeyVerifier, KeyLoader, SecretStore, SecretString, SshTransport,
-    TunnelEvents, TunnelRunner,
+    ConnectionId, HostKeyFingerprint, HostKeyVerifier, KeyLoader, SecretStore, SecretString,
+    SshTransport, TunnelEvents, TunnelRunner,
 };
 use tuki_core::session::{Session, SessionId};
 use tuki_core::tunnel::{TunnelFailure, TunnelId, TunnelSpec, TunnelStatus};
@@ -49,7 +49,7 @@ pub enum StartOutcome {
 /// Estado de una sesión: conexión compartida, túneles y secretos retenidos.
 struct SessionState {
     session: Session,
-    connection: Option<tuki_core::ports::ConnectionId>,
+    connection: Option<ConnectionId>,
     tunnels: HashSet<TunnelId>,
     password: Option<SecretString>,
     passphrase: Option<SecretString>,
@@ -75,9 +75,17 @@ impl SessionState {
     }
 }
 
+/// Fallo al resolver la conexión compartida; conserva el error para poder loguearlo.
+enum ConnectionFailure {
+    Needs(TunnelPrompt),
+    Retry(ConnectError),
+    Failed(TunnelFailure, Option<ConnectError>),
+}
+
 #[derive(Default)]
 struct State {
-    sessions: HashMap<SessionId, SessionState>,
+    /// Un mutex por sesión permite esperar la red sin bloquear a las demás.
+    sessions: HashMap<SessionId, Arc<Mutex<SessionState>>>,
     specs: HashMap<TunnelId, TunnelSpec>,
 }
 
@@ -166,139 +174,337 @@ where
     }
 }
 
-#[rustfmt::skip]
 impl<T, V, K, S, R> TunnelManager<T, V, K, S, R>
-where T: SshTransport + Clone + 'static, V: HostKeyVerifier + 'static, K: KeyLoader + 'static,
-      S: SecretStore + 'static, R: TunnelRunner + 'static
+where
+    T: SshTransport + Clone + 'static,
+    V: HostKeyVerifier + 'static,
+    K: KeyLoader + 'static,
+    S: SecretStore + 'static,
+    R: TunnelRunner + 'static,
 {
     /// Crea el manager con todos los puertos inyectados y la política de reintentos.
-    pub fn new(transport: T, verifier: V, keys: K, secrets: S, runner: R, ui: Arc<dyn TunnelEvents>, policy: ReconnectPolicy) -> Self {
+    pub fn new(
+        transport: T,
+        verifier: V,
+        keys: K,
+        secrets: S,
+        runner: R,
+        ui: Arc<dyn TunnelEvents>,
+        policy: ReconnectPolicy,
+    ) -> Self {
         let shared = Arc::new(Shared {
-            establish: Arc::new(EstablishConnection::new(transport.clone(), verifier, keys, secrets)),
-            transport, runner, ui: Arc::clone(&ui), policy,
+            establish: Arc::new(EstablishConnection::new(
+                transport.clone(),
+                verifier,
+                keys,
+                secrets,
+            )),
+            transport,
+            runner,
+            ui: Arc::clone(&ui),
+            policy,
             state: Mutex::new(State::default()),
         });
-        let events: Arc<dyn TunnelEvents> = Arc::new(ManagerEvents { shared: Arc::downgrade(&shared), ui });
+        let events: Arc<dyn TunnelEvents> = Arc::new(ManagerEvents {
+            shared: Arc::downgrade(&shared),
+            ui,
+        });
         Self { shared, events }
     }
 
     /// Enciende un túnel reutilizando la conexión de la sesión si ya existe.
-    pub async fn start(&self, spec: TunnelSpec, session: Session, input: StartInput) -> StartOutcome {
+    pub async fn start(
+        &self,
+        spec: TunnelSpec,
+        session: Session,
+        input: StartInput,
+    ) -> StartOutcome {
         self.shared.start(spec, session, input, &self.events).await
     }
 
     /// Apaga un túnel y cierra la conexión cuando no queda ninguno en la sesión.
-    pub async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> { self.shared.stop(id).await }
+    pub async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> {
+        self.shared.stop(id).await
+    }
 }
 
-#[rustfmt::skip]
 impl<T, V, K, S, R> Shared<T, V, K, S, R>
-where T: SshTransport + Clone + 'static, V: HostKeyVerifier + 'static, K: KeyLoader + 'static,
-      S: SecretStore + 'static, R: TunnelRunner + 'static
+where
+    T: SshTransport + Clone + 'static,
+    V: HostKeyVerifier + 'static,
+    K: KeyLoader + 'static,
+    S: SecretStore + 'static,
+    R: TunnelRunner + 'static,
 {
-    async fn start(&self, spec: TunnelSpec, session: Session, mut input: StartInput, events: &Arc<dyn TunnelEvents>) -> StartOutcome {
-        let (session_id, tunnel_id) = (session.id, spec.id);
+    /// El lock global solo se toma para obtener el mutex de la sesión, nunca durante la red.
+    async fn session_entry(
+        &self,
+        session_id: SessionId,
+        session: &Session,
+    ) -> Arc<Mutex<SessionState>> {
         let mut state = self.state.lock().await;
-        state.sessions.entry(session_id).or_insert_with(|| SessionState::new(session.clone()));
-        let ((connection, started, close), outcome) = {
-            let Some(entry) = state.sessions.get_mut(&session_id) else { return StartOutcome::Failed(TunnelFailure::Connection); };
-            if input.password.is_some() { entry.password = input.password.take(); }
-            if input.passphrase.is_some() { entry.passphrase = input.passphrase.take(); }
-            if let Some(fingerprint) = input.approved_fingerprint.take() { entry.approved_fingerprint = Some(fingerprint); }
-            let connection = match entry.connection {
-                Some(connection) => connection,
-                None => match self.establish.execute(EstablishRequest {
-                    session: &session, password: entry.password.as_ref(), passphrase: entry.passphrase.as_ref(),
-                    approved_fingerprint: entry.approved_fingerprint.as_ref(),
-                }).await {
-                    Ok(EstablishOutcome::Authenticated { connection }) => { entry.connection = Some(connection); connection }
-                    Ok(outcome) => {
-                        if let Some(prompt) = classify_outcome(&outcome) {
-                            info!(event="tunnel", operation="start", tunnel=tunnel_id.get(), session=session_id.get(), result="needs", ?prompt);
-                            return StartOutcome::Needs(prompt);
-                        }
-                        return StartOutcome::Failed(TunnelFailure::Connection);
-                    }
-                    Err(error) => {
-                        let failure = match classify(&error, &session.auth) { TunnelDecision::Retry => TunnelFailure::Connection, TunnelDecision::Fail(failure) => failure };
-                        warn!(event="tunnel", operation="start", tunnel=tunnel_id.get(), session=session_id.get(), result=?failure, ?error);
-                        return StartOutcome::Failed(failure);
-                    }
-                },
-            };
-            let result = self.runner.start(connection, &spec, Arc::clone(events)).await;
-            let mut started = None;
-            let outcome = match &result {
-                Ok(()) => { entry.tunnels.insert(tunnel_id); started = Some(spec); StartOutcome::Started }
-                Err(error) => {
-                    let failure = TunnelFailure::from(error);
-                    warn!(event="tunnel", operation="start", tunnel=tunnel_id.get(), session=session_id.get(), result=?failure, ?error);
-                    StartOutcome::Failed(failure)
-                }
-            };
-            let close = result.is_err() && entry.tunnels.is_empty();
-            if close { entry.connection = None; entry.password = None; entry.passphrase = None; entry.approved_fingerprint = None; }
-            ((connection, started, close), outcome)
-        };
-        if let Some(spec) = started { state.specs.insert(tunnel_id, spec); }
-        if close {
-            match self.transport.close(connection).await {
-                Ok(()) => info!(event="tunnel", operation="close", session=session_id.get(), result="ok"),
-                Err(error) => warn!(event="tunnel", operation="close", session=session_id.get(), ?error),
+        Arc::clone(
+            state
+                .sessions
+                .entry(session_id)
+                .or_insert_with(|| Arc::new(Mutex::new(SessionState::new(session.clone())))),
+        )
+    }
+
+    /// Resuelve la conexión y traduce el resultado al que espera la UI al encender.
+    async fn connection_for(
+        &self,
+        entry: &mut SessionState,
+        session: &Session,
+    ) -> Result<ConnectionId, StartOutcome> {
+        match self.establish(entry, session).await {
+            Ok(connection) => Ok(connection),
+            Err(ConnectionFailure::Needs(prompt)) => {
+                info!(
+                    event = "tunnel",
+                    operation = "start",
+                    session = session.id.get(),
+                    result = "needs",
+                    ?prompt
+                );
+                Err(StartOutcome::Needs(prompt))
             }
-            state.sessions.remove(&session_id);
+            // Al encender no se reintenta: sin red el usuario lo ve de inmediato.
+            Err(ConnectionFailure::Retry(error)) => {
+                warn!(
+                    event = "tunnel",
+                    operation = "start",
+                    session = session.id.get(),
+                    result = "connection",
+                    ?error
+                );
+                Err(StartOutcome::Failed(TunnelFailure::Connection))
+            }
+            Err(ConnectionFailure::Failed(failure, error)) => {
+                warn!(
+                    event = "tunnel", operation = "start", session = session.id.get(),
+                    result = ?failure, ?error
+                );
+                Err(StartOutcome::Failed(failure))
+            }
         }
-        info!(event="tunnel", operation="start", tunnel=tunnel_id.get(), session=session_id.get(), result=?outcome);
+    }
+
+    /// Reutiliza la conexión viva o establece una nueva con los secretos retenidos.
+    async fn establish(
+        &self,
+        entry: &mut SessionState,
+        session: &Session,
+    ) -> Result<ConnectionId, ConnectionFailure> {
+        if let Some(connection) = entry.connection {
+            return Ok(connection);
+        }
+        match self
+            .establish
+            .execute(EstablishRequest {
+                session,
+                password: entry.password.as_ref(),
+                passphrase: entry.passphrase.as_ref(),
+                approved_fingerprint: entry.approved_fingerprint.as_ref(),
+            })
+            .await
+        {
+            Ok(EstablishOutcome::Authenticated { connection }) => {
+                entry.connection = Some(connection);
+                Ok(connection)
+            }
+            Ok(outcome) => match classify_outcome(&outcome) {
+                Some(prompt) => Err(ConnectionFailure::Needs(prompt)),
+                None => {
+                    warn!(
+                        event = "tunnel",
+                        operation = "establish",
+                        session = session.id.get(),
+                        result = "unexpected",
+                        ?outcome
+                    );
+                    Err(ConnectionFailure::Failed(TunnelFailure::Connection, None))
+                }
+            },
+            Err(error) => match classify(&error, &session.auth) {
+                TunnelDecision::Retry => Err(ConnectionFailure::Retry(error)),
+                TunnelDecision::Fail(failure) => {
+                    Err(ConnectionFailure::Failed(failure, Some(error)))
+                }
+            },
+        }
+    }
+
+    async fn start(
+        &self,
+        spec: TunnelSpec,
+        session: Session,
+        mut input: StartInput,
+        events: &Arc<dyn TunnelEvents>,
+    ) -> StartOutcome {
+        let (session_id, tunnel_id) = (session.id, spec.id);
+        let entry = self.session_entry(session_id, &session).await;
+        let (outcome, close, close_connection) = 'start: {
+            // El lock por sesión puede cruzar el establish: serializa solo esa sesión.
+            let mut guard = entry.lock().await;
+            if let Some(password) = input.password.take() {
+                guard.password = Some(password);
+            }
+            if let Some(passphrase) = input.passphrase.take() {
+                guard.passphrase = Some(passphrase);
+            }
+            if let Some(fingerprint) = input.approved_fingerprint.take() {
+                guard.approved_fingerprint = Some(fingerprint);
+            }
+            let connection = match self.connection_for(&mut guard, &session).await {
+                Ok(connection) => connection,
+                Err(outcome) => break 'start (outcome, false, None),
+            };
+            match self
+                .runner
+                .start(connection, &spec, Arc::clone(events))
+                .await
+            {
+                Ok(()) => {
+                    guard.tunnels.insert(tunnel_id);
+                    (StartOutcome::Started, false, None)
+                }
+                Err(error) => {
+                    let failure = TunnelFailure::from(&error);
+                    warn!(
+                        event = "tunnel", operation = "start", tunnel = tunnel_id.get(),
+                        session = session_id.get(), result = ?failure, ?error
+                    );
+                    let close = guard.tunnels.is_empty();
+                    let old = if close {
+                        guard.connection = None;
+                        guard.password = None;
+                        guard.passphrase = None;
+                        guard.approved_fingerprint = None;
+                        Some(connection)
+                    } else {
+                        None
+                    };
+                    (StartOutcome::Failed(failure), close, old)
+                }
+            }
+        };
+        if outcome == StartOutcome::Started {
+            self.state.lock().await.specs.insert(tunnel_id, spec);
+        }
+        if close {
+            if let Some(connection) = close_connection {
+                self.close(connection, session_id).await;
+            }
+            self.remove_session(session_id, &entry).await;
+        }
+        info!(
+            event = "tunnel", operation = "start", tunnel = tunnel_id.get(),
+            session = session_id.get(), result = ?outcome
+        );
         outcome
     }
 
     async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> {
-        let mut state = self.state.lock().await;
-        let Some(session_id) = state.specs.get(&id).map(|spec| spec.session) else {
-            warn!(event="tunnel", operation="stop", tunnel=id.get(), result="unknown");
-            return Err(TunnelError::NotFound);
+        let (session_id, entry) = {
+            let state = self.state.lock().await;
+            let Some(spec) = state.specs.get(&id) else {
+                warn!(
+                    event = "tunnel",
+                    operation = "stop",
+                    tunnel = id.get(),
+                    result = "unknown"
+                );
+                return Err(TunnelError::NotFound);
+            };
+            (spec.session, state.sessions.get(&spec.session).cloned())
         };
-        let result = self.runner.stop(id).await;
-        if let Err(error) = &result { warn!(event="tunnel", operation="stop", tunnel=id.get(), ?error); }
-        state.specs.remove(&id);
-        let mut close = None;
-        if let Some(entry) = state.sessions.get_mut(&session_id) {
-            entry.tunnels.remove(&id);
-            if entry.tunnels.is_empty() {
-                entry.generation += 1;
-                entry.cancel.notify_waiters();
-                close = entry.connection.take();
-                entry.password = None; entry.passphrase = None; entry.approved_fingerprint = None;
+        let result = match entry {
+            None => {
+                warn!(
+                    event = "tunnel",
+                    operation = "stop",
+                    tunnel = id.get(),
+                    result = "no_session"
+                );
+                Err(TunnelError::NotFound)
             }
-        }
-        if let Some(connection) = close {
-            match self.transport.close(connection).await {
-                Ok(()) => info!(event="tunnel", operation="close", session=session_id.get(), result="ok"),
-                Err(error) => warn!(event="tunnel", operation="close", session=session_id.get(), ?error),
+            Some(entry) => {
+                let mut guard = entry.lock().await;
+                let result = self.runner.stop(id).await;
+                if let Err(error) = &result {
+                    warn!(
+                        event = "tunnel",
+                        operation = "stop",
+                        tunnel = id.get(),
+                        ?error
+                    );
+                }
+                guard.tunnels.remove(&id);
+                let connection = if guard.tunnels.is_empty() {
+                    guard.generation += 1;
+                    guard.cancel.notify_waiters();
+                    let connection = guard.connection.take();
+                    guard.password = None;
+                    guard.passphrase = None;
+                    guard.approved_fingerprint = None;
+                    connection
+                } else {
+                    None
+                };
+                drop(guard);
+                self.state.lock().await.specs.remove(&id);
+                if let Some(connection) = connection {
+                    self.close(connection, session_id).await;
+                    self.remove_session(session_id, &entry).await;
+                }
+                result
             }
-            state.sessions.remove(&session_id);
-        }
-        info!(event="tunnel", operation="stop", tunnel=id.get(), session=session_id.get(), result=?result);
+        };
+        info!(
+            event = "tunnel", operation = "stop", tunnel = id.get(),
+            session = session_id.get(), result = ?result
+        );
         result
     }
 
     async fn on_connection_failure(&self, id: TunnelId, events: Arc<dyn TunnelEvents>) {
-        let mut state = self.state.lock().await;
-        let Some(session_id) = state.specs.get(&id).map(|spec| spec.session) else { return; };
-        let Some(entry) = state.sessions.get_mut(&session_id) else { return; };
-        if entry.connection.is_none() || entry.reconnecting { return; }
-        let old = entry.connection.take();
-        entry.reconnecting = true;
-        let (generation, cancel) = (entry.generation, Arc::clone(&entry.cancel));
-        let ids: Vec<TunnelId> = entry.tunnels.iter().copied().collect();
-        let specs: Vec<TunnelSpec> = ids.iter().filter_map(|id| state.specs.get(id).cloned()).collect();
-        drop(state);
-        for spec in &specs { self.ui.status(spec.id, TunnelStatus::Reconnecting); }
-        if let Some(connection) = old {
-            match self.transport.close(connection).await {
-                Ok(()) => info!(event="tunnel", operation="close", session=session_id.get(), result="ok"),
-                Err(error) => warn!(event="tunnel", operation="close", session=session_id.get(), ?error),
+        let (session_id, entry) = {
+            let state = self.state.lock().await;
+            let Some(spec) = state.specs.get(&id) else {
+                return;
+            };
+            let Some(entry) = state.sessions.get(&spec.session).cloned() else {
+                return;
+            };
+            (spec.session, entry)
+        };
+        let (generation, cancel, old, ids, session) = {
+            let mut guard = entry.lock().await;
+            if guard.connection.is_none() || guard.reconnecting {
+                return;
             }
+            let old = guard.connection.take();
+            guard.reconnecting = true;
+            (
+                guard.generation,
+                Arc::clone(&guard.cancel),
+                old,
+                guard.tunnels.iter().copied().collect::<Vec<_>>(),
+                guard.session.clone(),
+            )
+        };
+        let specs = {
+            let state = self.state.lock().await;
+            ids.iter()
+                .filter_map(|id| state.specs.get(id).cloned())
+                .collect::<Vec<_>>()
+        };
+        for spec in &specs {
+            self.ui.status(spec.id, TunnelStatus::Reconnecting);
+        }
+        if let Some(connection) = old {
+            self.close(connection, session_id).await;
         }
         let mut attempt = 0u32;
         loop {
@@ -306,61 +512,149 @@ where T: SshTransport + Clone + 'static, V: HostKeyVerifier + 'static, K: KeyLoa
                 _ = tokio::time::sleep(self.policy.delay(attempt)) => {}
                 _ = cancel.notified() => break,
             }
-            let mut state = self.state.lock().await;
-            let Some(entry) = state.sessions.get_mut(&session_id) else { break; };
-            if entry.generation != generation || !entry.reconnecting || entry.tunnels.is_empty() { break; }
-            let outcome = self.establish.execute(EstablishRequest {
-                session: &entry.session, password: entry.password.as_ref(), passphrase: entry.passphrase.as_ref(),
-                approved_fingerprint: entry.approved_fingerprint.as_ref(),
-            }).await;
-            match outcome {
-                Ok(EstablishOutcome::Authenticated { connection }) => {
-                    entry.connection = Some(connection);
+            let mut guard = entry.lock().await;
+            if guard.generation != generation || !guard.reconnecting || guard.tunnels.is_empty() {
+                break;
+            }
+            match self.establish(&mut guard, &session).await {
+                Ok(connection) => {
                     for spec in &specs {
-                        if !entry.tunnels.contains(&spec.id) { continue; }
-                        let status = match self.runner.start(connection, spec, Arc::clone(&events)).await {
+                        if !guard.tunnels.contains(&spec.id) {
+                            continue;
+                        }
+                        let status = match self
+                            .runner
+                            .start(connection, spec, Arc::clone(&events))
+                            .await
+                        {
                             Ok(()) => TunnelStatus::Active,
-                            Err(error) => { warn!(event="tunnel", operation="reconnect", tunnel=spec.id.get(), ?error); TunnelStatus::Failed(TunnelFailure::from(&error)) }
+                            Err(error) => {
+                                warn!(
+                                    event = "tunnel",
+                                    operation = "reconnect",
+                                    tunnel = spec.id.get(),
+                                    ?error
+                                );
+                                TunnelStatus::Failed(TunnelFailure::from(&error))
+                            }
                         };
                         self.ui.status(spec.id, status);
                     }
-                    info!(event="tunnel", operation="reconnect", session=session_id.get(), attempt, result="authenticated");
-                    drop(state);
+                    info!(
+                        event = "tunnel",
+                        operation = "reconnect",
+                        session = session_id.get(),
+                        attempt,
+                        result = "authenticated"
+                    );
+                    drop(guard);
                     self.finish_reconnect(session_id, generation, false).await;
                     break;
                 }
-                Ok(_) => {
-                    info!(event="tunnel", operation="reconnect", session=session_id.get(), attempt, result="needs");
-                    for spec in &specs { self.ui.status(spec.id, TunnelStatus::Failed(TunnelFailure::Connection)); }
-                    drop(state);
+                Err(ConnectionFailure::Needs(prompt)) => {
+                    // Nunca se acepta una huella nueva sin aprobación del usuario.
+                    info!(
+                        event = "tunnel",
+                        operation = "reconnect",
+                        session = session_id.get(),
+                        attempt,
+                        result = "needs",
+                        ?prompt
+                    );
+                    for spec in &specs {
+                        self.ui
+                            .status(spec.id, TunnelStatus::Failed(TunnelFailure::Connection));
+                    }
+                    drop(guard);
                     self.finish_reconnect(session_id, generation, true).await;
                     break;
                 }
-                Err(error) => match classify(&error, &entry.session.auth) {
-                    TunnelDecision::Retry => {
-                        warn!(event="tunnel", operation="reconnect", session=session_id.get(), attempt, result="retry", ?error);
-                        attempt += 1;
+                Err(ConnectionFailure::Retry(error)) => {
+                    warn!(
+                        event = "tunnel",
+                        operation = "reconnect",
+                        session = session_id.get(),
+                        attempt,
+                        result = "retry",
+                        ?error
+                    );
+                    attempt += 1;
+                }
+                Err(ConnectionFailure::Failed(failure, error)) => {
+                    warn!(
+                        event = "tunnel", operation = "reconnect",
+                        session = session_id.get(), attempt, result = ?failure, ?error
+                    );
+                    for spec in &specs {
+                        self.ui.status(spec.id, TunnelStatus::Failed(failure));
                     }
-                    TunnelDecision::Fail(failure) => {
-                        warn!(event="tunnel", operation="reconnect", session=session_id.get(), attempt, result=?failure, ?error);
-                        for spec in &specs { self.ui.status(spec.id, TunnelStatus::Failed(failure)); }
-                        drop(state);
-                        self.finish_reconnect(session_id, generation, true).await;
-                        break;
-                    }
-                },
+                    drop(guard);
+                    self.finish_reconnect(session_id, generation, true).await;
+                    break;
+                }
             }
         }
     }
 
     async fn finish_reconnect(&self, session_id: SessionId, generation: u64, failed: bool) {
+        let entry = {
+            let state = self.state.lock().await;
+            state.sessions.get(&session_id).cloned()
+        };
+        let Some(entry) = entry else { return };
+        let mut guard = entry.lock().await;
+        if guard.generation != generation {
+            return;
+        }
+        guard.reconnecting = false;
+        if failed {
+            guard.connection = None;
+            guard.password = None;
+            guard.passphrase = None;
+            guard.approved_fingerprint = None;
+        }
+        let empty = guard.tunnels.is_empty();
+        drop(guard);
+        if failed && empty {
+            self.remove_session(session_id, &entry).await;
+        }
+    }
+
+    /// Cierra la conexión informando siempre del resultado.
+    async fn close(&self, connection: ConnectionId, session_id: SessionId) {
+        match self.transport.close(connection).await {
+            Ok(()) => info!(
+                event = "tunnel",
+                operation = "close",
+                session = session_id.get(),
+                result = "ok"
+            ),
+            Err(error) => warn!(
+                event = "tunnel",
+                operation = "close",
+                session = session_id.get(),
+                ?error
+            ),
+        }
+    }
+
+    /// No retira el estado si otro `start` ya tomó el mismo mutex: perdería su conexión.
+    async fn remove_session(&self, session_id: SessionId, entry: &Arc<Mutex<SessionState>>) {
+        let guard = entry.lock().await;
+        if !guard.tunnels.is_empty()
+            || guard.connection.is_some()
+            || guard.reconnecting
+            || Arc::strong_count(entry) > 2
+        {
+            return;
+        }
         let mut state = self.state.lock().await;
-        if let Some(entry) = state.sessions.get_mut(&session_id) && entry.generation == generation {
-            entry.reconnecting = false;
-            if failed {
-                entry.connection = None; entry.password = None; entry.passphrase = None; entry.approved_fingerprint = None;
-                if entry.tunnels.is_empty() { state.sessions.remove(&session_id); }
-            }
+        if state
+            .sessions
+            .get(&session_id)
+            .is_some_and(|current| Arc::ptr_eq(current, entry))
+        {
+            state.sessions.remove(&session_id);
         }
     }
 }
