@@ -84,25 +84,23 @@ fn read_last_lines(path: &Path, max_lines: usize) -> io::Result<VecDeque<String>
     if max_lines == 0 {
         return Ok(lines);
     }
-    let file = File::open(path).map_err(|error| {
+    let file = File::open(path).inspect_err(|error| {
         tracing::error!(
             event = "diagnostics",
             operation = "open_log_file",
             kind = ?error.kind()
         );
-        error
     })?;
     for line in BufReader::new(file).lines() {
         if lines.len() == max_lines {
             lines.pop_front();
         }
-        lines.push_back(line.map_err(|error| {
+        lines.push_back(line.inspect_err(|error| {
             tracing::error!(
                 event = "diagnostics",
                 operation = "read_log_line",
                 kind = ?error.kind()
             );
-            error
         })?);
     }
     Ok(lines)
