@@ -1,6 +1,6 @@
 # ADR-004: Política de secretos (contraseñas y passphrases)
 
-**Estado:** Propuesto (decisión tomada por el humano el 2026-11-25; falta aprobar el texto) · **Fecha:** 2026-11-25
+**Estado:** Aceptado (2026-11-28) · **Fecha:** 2026-11-25
 
 ## Contexto
 La app maneja dos secretos: la contraseña SSH de una sesión y la passphrase que descifra una llave privada. Hay que equilibrar seguridad (no dejar secretos en disco) y comodidad (reconectar tras una caída sin volver a teclear).

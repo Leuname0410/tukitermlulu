@@ -1,6 +1,6 @@
 # ADR-003: Carga de llaves privadas con `russh` (resultado del spike T-06)
 
-**Estado:** Propuesto (pendiente de aprobación humana) · **Fecha:** 2026-11-26
+**Estado:** Aceptado (2026-11-28) · **Fecha:** 2026-11-26
 
 ## Contexto
 El plan exigía confirmar, antes del `KeyLoader` (T-09), que `russh` carga PEM (OpenSSH / PKCS#1 / PKCS#8) y PPK v2/v3 con Argon2; plan B: `ssh-key` con la feature `ppk`. Informe: `docs/spikes/T-06-key-formats.md`.
@@ -18,3 +18,6 @@ El plan exigía confirmar, antes del `KeyLoader` (T-09), que `russh` carga PEM (
 - (+) Un solo crate para SSH y llaves; cero dependencias extra.
 - (−) `russh 0.65` depende de `ssh-key 0.7.0-rc.12` (release candidate): fijar versión en `Cargo.lock` y vigilar `cargo audit`.
 - (−) Con `ring` hay que verificar en T-13 que los KEX/cifrados negociados con OpenSSH y Windows OpenSSH Server son suficientes.
+
+## Revisión (humano, 2026-11-28)
+Se mantiene la carga con `russh::keys` y el backend `ring`: es la opción más liviana (ninguna dependencia extra y sin NASM ni CMake para compilar) y carga los formatos habituales de PC y servidor (OpenSSH, PEM y PPK).

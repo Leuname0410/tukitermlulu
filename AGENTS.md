@@ -30,7 +30,7 @@ tests/fixtures/      Llaves y docker-compose de prueba. NO regenerar.
 Dirección permitida: `desktop → adapters → application → core`. Nunca al revés.
 
 ## Puertos existentes (en `core`)
-`SshTransport`, `RemoteFileSystem`, `KeyLoader`, `SecretStore`, `HostKeyVerifier`, `SessionRepository`, `CwdTracker`, `ServerMetricsProvider`.
+`SshTransport`, `RemoteFileSystem`, `KeyLoader`, `SecretStore`, `HostKeyVerifier`, `SessionRepository`, `CwdTracker`, `TunnelRunner`, `TunnelEvents`, `TunnelRepository`.
 Si un ticket necesita un puerto nuevo, lo definirá el ticket.
 
 ## Convenciones Rust

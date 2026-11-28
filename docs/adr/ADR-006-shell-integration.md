@@ -1,6 +1,6 @@
 # ADR-006: Seguimiento del directorio remoto por inyección de shell integration en el PTY
 
-**Estado:** Propuesto (pendiente de aprobación humana) · **Fecha:** 2026-11-26
+**Estado:** Aceptado (2026-11-28) · **Fecha:** 2026-11-26
 
 ## Contexto
 Requisito (decisiones D1–D3 del humano): al abrir una sesión arrancan la terminal y el sidebar SFTP a la izquierda; el sidebar **sigue** el directorio de la shell (`cd /var/log` → el sidebar muestra `/var/log`) y una casilla permite dejar de seguirlo. Debe funcionar a largo plazo con servidores Linux, macOS y Windows (OpenSSH para Windows), sin configurar nada en el servidor.
@@ -37,3 +37,14 @@ Solo la shell interactiva conoce su directorio. Un canal `exec` aparte arranca o
 - (−) Mantener 5 líneas de inyección, una por shell. Si el usuario redefine el prompt después (p. ej. `exec bash`, `su`), se pierde el seguimiento hasta reconectar. Hay que documentarlo.
 - (−) La ocultación temporal de la salida puede tapar hasta 2 s de salida legítima si el marcador no llega.
 - (−) El contenedor de tests necesita `bash`, `zsh` y `fish` (Alpine trae `ash`). PowerShell y cmd se prueban a mano en Windows Server.
+
+## Revisión (humano, 2026-11-28): una shell por sistema operativo
+Sustituye los puntos 2 y 3.
+- **Detección del sistema operativo del servidor:** con un `exec` aparte (`uname -s`; si falla, se prueba `$env:OS`/`ver`). El resultado es Linux, macOS (`Darwin`), Windows o desconocido.
+- **Shell que la app abre por SSH** (`exec` sobre el PTY, en lugar de la shell de login):
+  - Linux → `bash -l`;
+  - macOS → `zsh -l`;
+  - Windows → `powershell -NoLogo`.
+- Si esa shell no existe (`command -v` falla) o el sistema es desconocido, se abre la shell por defecto **sin inyección**.
+- Se eliminan las líneas de fish y cmd. Quedan 3 líneas de inyección.
+- La opción por sesión para desactivar la integración se mantiene, y entonces se abre la shell por defecto (T-70d, T-70e).

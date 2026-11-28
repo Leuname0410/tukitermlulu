@@ -1,6 +1,6 @@
 # ADR-005: Handshake verificado y plano de datos de la terminal en el puerto SSH
 
-**Estado:** Propuesto (pendiente de aprobación humana) · **Fecha:** 2026-11-26
+**Estado:** Aceptado (2026-11-28) · **Fecha:** 2026-11-26
 
 ## Contexto
 El puerto `SshTransport` de T-08a no permitía al caso de uso verificar la llave del host antes de enviar credenciales, ni transportar los bytes del PTY. `core` no puede depender de tokio, y la salida de la terminal nunca debe pasar por el estado de React (plan §3).
@@ -18,3 +18,11 @@ El puerto `SshTransport` de T-08a no permitía al caso de uso verificar la llave
 ## Consecuencias
 - (+) `core` sigue sin runtime; el caso de uso controla la confianza; la terminal no toca React.
 - (−) El `PtySink` debe ser barato y no bloquear (se documenta en el trait); el backpressure queda en manos del channel de Tauri.
+
+## Revisión (humano, 2026-11-28): huella cambiada → reconectar
+- Si la huella **cambió**, la conexión se cierra sin enviar credenciales (sin cambios).
+- El diálogo muestra el aviso, la huella anterior y la nueva, y dos botones: **Cerrar** y **"Reconectar y confiar en la nueva huella"**.
+  1. La segunda opción reconecta desde cero.
+  2. Solo acepta la conexión si la huella recibida es **la misma que se mostró** al usuario.
+  3. Entonces reemplaza la entrada anterior de `known_hosts`.
+- Nunca se acepta una huella cambiada sin esa acción explícita. Aplica a las pestañas y a los túneles (T-70b, T-70c).

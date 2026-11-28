@@ -1,6 +1,6 @@
 # ADR-007: Túneles SSH
 
-**Estado:** Propuesto
+**Estado:** Aceptado (2026-11-28)
 **Fecha:** 2026-11-27
 
 ## Contexto
@@ -30,3 +30,6 @@ El primer ítem del backlog post-v1 son los túneles local, remoto y dinámico, 
 - Si la conexión se cae, la app reconecta sola (backoff 1 → 30 s) y relanza los túneles que estaban activos.
 - `auto_start` solo decide qué túneles arrancan al abrir la app.
 - Queda fuera: X11 forwarding, ProxyJump (ítem 5 del backlog) y la autenticación SOCKS.
+
+## Revisión (humano, 2026-11-28)
+Es aceptable que un túnel inactivo se apague por falta de uso. No se añade keepalive; una conexión muerta se detecta en el siguiente uso y la app reconecta.

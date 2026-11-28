@@ -1,6 +1,6 @@
 # ADR-002: Arquitectura hexagonal (puertos y adaptadores)
 
-**Estado:** Propuesto (pendiente de aprobación humana) · **Fecha:** 2026-11-25
+**Estado:** Aceptado (2026-11-28) · **Fecha:** 2026-11-25
 
 ## Contexto
 El núcleo (sesiones, auth, follow-cwd) debe probarse sin red, disco ni GUI, y los protocolos (SFTP hoy; túneles, terminal local, RDP mañana) deben añadirse sin tocar el dominio. Además el código lo genera un agente: las fronteras deben ser verificables en revisión.
@@ -26,3 +26,8 @@ tuki-desktop → tuki-adapters → tuki-application → tuki-core
 - (+) Nuevos protocolos = nuevos adaptadores (OCP).
 - (−) Más boilerplate (traits + mocks) y más crates que compilar.
 - Pendiente: `AGENTS.md` lista además un puerto `ServerMetricsProvider` que no está en el plan; decidir si se añade (nuevo ADR) o se quita de `AGENTS.md`.
+
+## Revisión (humano, 2026-11-28): cadena ágil y desacoplada
+- **Grafo permitido:** `core` → nada; `application` → `core`; `adapters` → **solo** `core`; `desktop` (composition root) → `core`, `application` y `adapters`. Hoy `adapters` dependía de `application` solo por dos constantes del marcador de shell; esas constantes pasan a `core` y la dependencia desaparece (T-70a).
+- **Guardia automática:** un test lee los `Cargo.toml` y falla si aparece una arista fuera del grafo, o si `core` o `application` dependen de `tokio`, `tauri`, `russh` o `rusqlite`.
+- `ServerMetricsProvider` se retira de `AGENTS.md` (YAGNI): no está en el plan.
