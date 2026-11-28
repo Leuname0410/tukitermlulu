@@ -11,7 +11,7 @@ use tuki_core::ports::{
     ChannelId, Connected, Credential, CwdTracker, PtySink, PtySize, SecretString, SshTransport,
 };
 use tuki_core::remote_path::RemotePath;
-use tuki_core::shell::{PROBE_COMMAND, ShellKind, classify, integration_line};
+use tuki_core::shell::{PROBE_COMMAND, ServerOs, classify_os, integration_line, shell_for};
 
 /// Salida visible y último cwd detectado por el tracker, que ve todos los bytes.
 #[derive(Clone)]
@@ -104,10 +104,10 @@ async fn wait_for(state: &SessionState, label: &str, predicate: impl Fn(&Session
     .unwrap_or_else(|_| panic!("timeout esperando {label}: {}", state.visible_text()));
 }
 
-/// Conecta, sonda y, si la shell es conocida, inyecta tras el silencio del prompt.
+/// Conecta, sonda el sistema operativo y, si hay shell conocida, inyecta tras el silencio.
 async fn integrated(
     user: &str,
-    expected: ShellKind,
+    expected: ServerOs,
 ) -> (
     RusshTransport,
     Connected,
@@ -117,20 +117,22 @@ async fn integrated(
 ) {
     let (transport, connection) = connect(user).await;
     let probe = transport.exec(connection.id, PROBE_COMMAND).await.unwrap();
-    assert_eq!(classify(&probe), expected, "sonda de {user}");
+    assert_eq!(classify_os(&probe), expected, "sonda de {user}");
+    let choice = shell_for(expected);
     let (sink, state) = FilteredSink::new();
     let channel = transport
         .open_pty(
             connection.id,
             PtySize::new(24, 80).unwrap(),
             Box::new(sink.clone()),
+            None,
         )
         .await
         .unwrap();
-    if expected != ShellKind::Unknown {
+    if let Some((shell, _)) = choice {
         tokio::time::sleep(Duration::from_millis(400)).await;
         sink.activate();
-        let line = integration_line(expected).unwrap();
+        let line = integration_line(shell).unwrap();
         transport.write(channel, line.as_bytes()).await.unwrap();
         wait_for(&state, "primer cwd", |s| s.cwd.lock().unwrap().is_some()).await;
     }
@@ -138,44 +140,34 @@ async fn integrated(
 }
 
 #[tokio::test]
-async fn should_track_cd_and_hide_injection_when_shell_is_bash_zsh_or_fish() {
+async fn should_track_cd_and_hide_injection_when_os_selects_bash() {
     let tmp = RemotePath::new("/tmp").unwrap();
-    for (user, shell) in [
-        ("tuki-bash", ShellKind::Bash),
-        ("tuki-zsh", ShellKind::Zsh),
-        ("tuki-fish", ShellKind::Fish),
-    ] {
-        let (transport, connection, channel, _sink, state) = integrated(user, shell).await;
-        transport.write(channel, b"cd /tmp\n").await.unwrap();
-        wait_for(&state, "cwd /tmp", |s| {
-            *s.cwd.lock().unwrap() == Some(tmp.clone())
-        })
-        .await;
+    let (transport, connection, channel, _sink, state) = integrated("tuki-bash", ServerOs::Linux).await;
+    transport.write(channel, b"cd /tmp\n").await.unwrap();
+    wait_for(&state, "cwd /tmp", |s| {
+        *s.cwd.lock().unwrap() == Some(tmp.clone())
+    })
+    .await;
 
-        if shell == ShellKind::Bash {
-            transport.write(channel, b"history\n").await.unwrap();
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let visible = state.visible_text();
-            assert!(visible.contains("cd /tmp"), "historial: {visible:?}");
-            assert!(!visible.contains("__tuki_osc7"), "historial: {visible:?}");
-        }
-
-        let visible = state.visible_text();
-        assert!(!visible.contains("__tuki_osc7"), "{user}: {visible:?}");
-        assert!(!visible.contains("tuki-ready"), "{user}: {visible:?}");
-        assert!(transport.close(connection.id).await.is_ok());
-    }
+    transport.write(channel, b"history\n").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let visible = state.visible_text();
+    assert!(visible.contains("cd /tmp"), "historial: {visible:?}");
+    assert!(!visible.contains("__tuki_osc7"), "historial: {visible:?}");
+    assert!(!visible.contains("tuki-ready"), "{visible:?}");
+    assert!(transport.close(connection.id).await.is_ok());
 }
 
 #[tokio::test]
-async fn should_keep_ash_terminal_working_when_shell_is_unknown() {
-    let (transport, connection, channel, _sink, state) =
-        integrated("tuki", ShellKind::Unknown).await;
-
+async fn should_keep_default_shell_working_when_no_shell_is_selected() {
+    let (transport, connection) = connect("tuki").await;
+    let (sink, state) = FilteredSink::new();
+    let channel = transport
+        .open_pty(connection.id, PtySize::new(24, 80).unwrap(), Box::new(sink), None)
+        .await
+        .unwrap();
     transport.write(channel, b"echo ok\n").await.unwrap();
     wait_for(&state, "echo ok", |s| s.contains("ok")).await;
-
     assert!(!state.contains("__tuki_osc7"));
-    assert!(!state.contains("tuki-ready"));
     assert!(transport.close(connection.id).await.is_ok());
 }

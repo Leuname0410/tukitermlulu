@@ -191,6 +191,7 @@ async fn measure_echo(transport: &RusshTransport, connected: &Connected) -> Vec<
             connected.id,
             PtySize::new(24, 80).expect("tamaño del PTY"),
             Box::new(sink),
+            None,
         )
         .await
         .expect("abrir el PTY");

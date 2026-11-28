@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 tuki-core = { path = "../core" }
 thiserror = "2"
+tracing = "0.1"
 
 [dev-dependencies]
 tuki-core = { path = "../core", features = ["mocks"] }
 mockall = "0.13"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }

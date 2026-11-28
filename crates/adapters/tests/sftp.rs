@@ -139,7 +139,7 @@ async fn wait_for_output(state: &SinkState, needle: &[u8]) -> Vec<u8> {
 async fn create_file(transport: &RusshTransport, conn: ConnectionId, target: &RemotePath) {
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(conn, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(conn, PtySize::new(24, 80).unwrap(), Box::new(sink), None)
         .await
         .unwrap();
     let command = format!("touch {}\nexit\n", target.as_str());
@@ -270,7 +270,7 @@ async fn should_keep_terminal_working_when_sftp_is_used_over_same_connection() {
     let directory = unique_path();
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink), None)
         .await
         .unwrap();
 

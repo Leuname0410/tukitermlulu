@@ -16,7 +16,7 @@ use tuki_core::port_errors::TransportError;
 use tuki_core::ports::{
     Connected, Credential, KeyLoader, PtySink, PtySize, SecretString, SshTransport,
 };
-use tuki_core::shell::{PROBE_COMMAND, ShellKind, classify};
+use tuki_core::shell::{PROBE_COMMAND, ServerOs, classify_os};
 
 struct NoopSink;
 
@@ -208,7 +208,7 @@ async fn should_report_not_connected_when_using_a_closed_connection() {
     let size = PtySize::new(24, 80).unwrap();
     assert!(matches!(
         transport
-            .open_pty(connected.id, size, Box::new(NoopSink))
+            .open_pty(connected.id, size, Box::new(NoopSink), None)
             .await,
         Err(TransportError::NotConnected)
     ));
@@ -471,10 +471,10 @@ async fn should_return_nonzero_status_when_executing_an_unknown_command() {
 }
 
 #[tokio::test]
-async fn should_classify_probe_as_unknown_when_remote_shell_is_ash() {
+async fn should_classify_probe_as_linux_when_uname_reports_linux() {
     let (transport, connected) = authenticated_host().await;
     let output = transport.exec(connected.id, PROBE_COMMAND).await.unwrap();
-    assert_eq!(classify(&output), ShellKind::Unknown);
+    assert_eq!(classify_os(&output), ServerOs::Linux);
     assert!(transport.close(connected.id).await.is_ok());
 }
 
