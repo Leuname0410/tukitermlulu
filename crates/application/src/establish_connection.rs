@@ -50,10 +50,10 @@ impl ErrorCoded for ConnectError {
             Self::HostKeyChanged { .. } => {
                 ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 1)
             }
-            Self::Transport(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 2),
-            Self::Key(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 3),
-            Self::HostKey(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 4),
-            Self::Secret(_) => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 5),
+            Self::Transport(error) => error.code(),
+            Self::Key(error) => error.code(),
+            Self::HostKey(error) => error.code(),
+            Self::Secret(error) => error.code(),
             Self::Close => ErrorCode::new(ErrorModule::ApplicationEstablishConnection, 6),
         }
     }

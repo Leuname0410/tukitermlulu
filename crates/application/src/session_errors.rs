@@ -22,28 +22,20 @@ pub enum SessionError {
 impl ErrorCoded for SessionError {
     fn code(&self) -> ErrorCode {
         match self {
-            Self::Domain(_) => ErrorCode::new(ErrorModule::ApplicationConnectSession, 1),
-            Self::Repository(_) => ErrorCode::new(ErrorModule::ApplicationConnectSession, 2),
-            Self::Secret(_) => ErrorCode::new(ErrorModule::ApplicationConnectSession, 3),
+            Self::Domain(error) => error.code(),
+            Self::Repository(error) => error.code(),
+            Self::Secret(error) => error.code(),
         }
     }
 }
 
 /// Catálogo completo (`core` + `application`) usado para generar la tabla de códigos.
-#[rustfmt::skip]
 pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
     let mut entries = tuki_core::error_code::catalog();
-    const APP: ErrorModule = ErrorModule::ApplicationEstablishConnection;
+    let app = ErrorModule::ApplicationEstablishConnection;
     entries.extend([
-        (SessionError::Domain(DomainError::InvalidPort).code(), "Error de dominio de sesión"),
-        (SessionError::Repository(RepositoryError::NotFound).code(), "Error de repositorio de sesiones"),
-        (SessionError::Secret(SecretError::Io).code(), "Error de secretos de sesión"),
-        (ErrorCode::new(APP, 1), "La llave del host cambió"),
-        (ErrorCode::new(APP, 2), "Error del transporte SSH"),
-        (ErrorCode::new(APP, 3), "Error al cargar la llave"),
-        (ErrorCode::new(APP, 4), "Error de verificación del host"),
-        (ErrorCode::new(APP, 5), "Error del almacén de secretos"),
-        (ErrorCode::new(APP, 6), "Falló el cierre de la conexión"),
+        (ErrorCode::new(app, 1), "La llave del host cambió"),
+        (ErrorCode::new(app, 6), "Falló el cierre de la conexión"),
     ]);
     entries.sort_by_key(|(code, _)| code.value());
     entries
@@ -142,10 +134,7 @@ mod tests {
             ConnectError::from(TransportError::Connect).code(),
             TransportError::Connect.code()
         );
-        assert_eq!(
-            ConnectError::from(KeyError::Io).code(),
-            KeyError::Io.code()
-        );
+        assert_eq!(ConnectError::from(KeyError::Io).code(), KeyError::Io.code());
         assert_eq!(
             ConnectError::from(HostKeyError::Io).code(),
             HostKeyError::Io.code()

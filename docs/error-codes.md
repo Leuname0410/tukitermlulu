@@ -51,12 +51,5 @@ Generado por `error_codes_table_is_current`. No editar a mano.
 | 10433 | core::port_errors | Servidor rechazó el reenvío |
 | 10434 | core::port_errors | Túnel no encontrado |
 | 10435 | core::port_errors | E/S del túnel fallida |
-| 20101 | application::connect_session | Error de dominio de sesión |
-| 20102 | application::connect_session | Error de repositorio de sesiones |
-| 20103 | application::connect_session | Error de secretos de sesión |
 | 20501 | application::establish_connection | La llave del host cambió |
-| 20502 | application::establish_connection | Error del transporte SSH |
-| 20503 | application::establish_connection | Error al cargar la llave |
-| 20504 | application::establish_connection | Error de verificación del host |
-| 20505 | application::establish_connection | Error del almacén de secretos |
 | 20506 | application::establish_connection | Falló el cierre de la conexión |
