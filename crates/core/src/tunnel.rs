@@ -222,6 +222,7 @@ mod tests {
     use super::{
         BindAddress, RemoteBind, TunnelError, TunnelFailure, TunnelId, TunnelKind, TunnelSpec,
     };
+    use crate::error::DomainError;
     use crate::host::Port;
     use crate::session::SessionId;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -248,7 +249,8 @@ mod tests {
         assert!(BindAddress::new(IpAddr::V6(Ipv6Addr::LOCALHOST)).is_loopback());
         let lan = BindAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
         assert!(!lan.is_loopback());
-        assert!(spec(lan, false).is_err() && spec(lan, true).is_ok());
+        assert_eq!(spec(lan, false).err(), Some(DomainError::LanBindNotAllowed));
+        assert!(spec(lan, true).is_ok());
         let remote = |remote_bind, allow_lan| {
             TunnelSpec::new(
                 TunnelId::new(1),
@@ -260,7 +262,10 @@ mod tests {
                 true,
             )
         };
-        assert!(remote(RemoteBind::AllInterfaces, false).is_err());
+        assert_eq!(
+            remote(RemoteBind::AllInterfaces, false).err(),
+            Some(DomainError::LanBindNotAllowed)
+        );
         assert!(remote(RemoteBind::AllInterfaces, true).is_ok());
         assert!(remote(RemoteBind::Localhost, false).is_ok());
         assert_eq!(RemoteBind::Localhost.as_str(), "localhost");
@@ -288,7 +293,7 @@ mod tests {
         };
         let long = "a".repeat(65);
         for name in ["", " web", "web ", long.as_str()] {
-            assert!(spec(name).is_err());
+            assert_eq!(spec(name).err(), Some(DomainError::InvalidTunnelName));
         }
         assert!(
             TunnelKind::local(

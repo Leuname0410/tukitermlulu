@@ -54,6 +54,14 @@ mod tests {
                 DomainError::InvalidPtySize,
                 "PTY size dimensions must be greater than zero",
             ),
+            (
+                DomainError::LanBindNotAllowed,
+                "LAN bind requires allow_lan to be enabled",
+            ),
+            (
+                DomainError::InvalidTunnelName,
+                "tunnel name must be 1 to 64 characters and trimmed",
+            ),
         ];
 
         for (error, message) in cases {
