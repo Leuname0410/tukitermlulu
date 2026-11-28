@@ -104,6 +104,15 @@ T-31b: descartado. El e2e del cliente Windows está en T-31a; los servidores Win
 
 **Pendiente humano:** aprobar ADR-008 (formato de códigos elegido por defecto). Abierto: el catálogo es manual, así que una variante nueva sin entrada en `catalog()` tiene código pero no aparece en la tabla.
 
+| T-70a | APPROVE | 1 | 9 | ADR-002 revisado: `adapters` solo depende de `core` (lógica de shell a `core/shell.rs`); guardia `layering.rs` del grafo de crates |
+| T-70b | APPROVE | 1 | 5 | ADR-005 revisado: una huella cambiada solo se acepta con aprobación exacta; `known_hosts` se reemplaza de forma atómica |
+| T-70c | APPROVE | 1 | 11 | diálogo "Reconectar y confiar en la nueva huella" (foco en Cerrar), en pestañas y túneles |
+| T-70d | APPROVE | 1 | 16 | ADR-006 revisado: SO del servidor → bash / zsh / PowerShell; sin la shell → shell por defecto sin inyección; fuera fish y cmd. `tracing` en application |
+| T-70e | APPROVE | 1 | 5 | `open_pty(Some(cmd))` = `request_pty` + `exec`; sonda válida en sh, cmd y PowerShell 5.1 |
+| T-70f | APPROVE | 1 | 14 | ADR-008 revisado: "**Error NNNNN** · mensaje" (`ErrorMessage`); fallos de túnel 10801–10804. MINOR: `tunnelModel.ts` duplica esos códigos como fallback |
+
+**ADRs (2026-11-28):** 002–008 aceptados con las revisiones del humano; ADR-001 sigue Propuesto.
+
 ## F8: cerrada (2026-11-28). Rama final `feat/T-40h-tunnels-ui`; mergeada a `main` junto con la revisión, la auditoría y los códigos de error.
 Pendiente humano: probar los túneles con `just dev` (local a una BD, remoto, SOCKS en el navegador, cortar la red → reconexión) y aprobar ADR-007.
 Limitación conocida (`ponytail`): una conexión muerta sin tráfico no se detecta hasta el siguiente uso (sin keepalive).
