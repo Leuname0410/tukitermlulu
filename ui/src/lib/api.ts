@@ -95,6 +95,54 @@ export interface TransferDto {
   error: string | null;
 }
 
+export type TunnelKind = "local" | "remote" | "dynamic";
+export type TunnelStatus = "stopped" | "starting" | "active" | "reconnecting" | "failed";
+export type TunnelFailure =
+  | "connection"
+  | "invalid_key"
+  | "invalid_password"
+  | "port_in_use";
+
+export interface TunnelInput {
+  id?: number;
+  sessionId: number;
+  name: string;
+  kind: TunnelKind;
+  bindAddress?: string;
+  bindPort?: number;
+  remoteBind?: string;
+  remotePort?: number | null;
+  targetHost?: string;
+  targetPort?: number;
+  allowLan: boolean;
+  autoStart: boolean;
+}
+
+export interface TunnelDto {
+  id: number;
+  sessionId: number;
+  name: string;
+  kind: TunnelKind;
+  bindAddress?: string;
+  bindPort?: number;
+  remoteBind?: string;
+  remotePort?: number;
+  targetHost?: string;
+  targetPort?: number;
+  allowLan: boolean;
+  autoStart: boolean;
+  status: TunnelStatus;
+  failure?: TunnelFailure;
+  bytesIn: number;
+  bytesOut: number;
+  connections: number;
+}
+
+export type TunnelStartResponse =
+  | { kind: "started" }
+  | { kind: "needs"; prompt: "host_key" | "password" | "passphrase"; fingerprint?: string }
+  | { kind: "failed"; failure: TunnelFailure };
+
 export interface EntryDto {
   name: string;
   path: string;
@@ -161,6 +209,13 @@ function readOptionalNumberField(value: unknown, field: string): number | undefi
     return undefined;
   }
   return readNumber(value, field);
+}
+
+function readOptionalStringField(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  return readString(value, field);
 }
 
 function parseAuth(value: unknown): AuthDto {
@@ -301,6 +356,93 @@ function parseTransferList(value: unknown): TransferDto[] {
     throw new Error("El backend devolvió una lista de transferencias inválida");
   }
   return value.map(parseTransfer);
+}
+
+function readTunnelKind(value: unknown): TunnelKind {
+  if (value !== "local" && value !== "remote" && value !== "dynamic") {
+    throw new Error("El backend devolvió un tipo de túnel inválido");
+  }
+  return value;
+}
+
+function readTunnelStatus(value: unknown): TunnelStatus {
+  if (
+    value !== "stopped" &&
+    value !== "starting" &&
+    value !== "active" &&
+    value !== "reconnecting" &&
+    value !== "failed"
+  ) {
+    throw new Error("El backend devolvió un estado de túnel inválido");
+  }
+  return value;
+}
+
+function readTunnelFailure(value: unknown): TunnelFailure {
+  if (
+    value !== "connection" &&
+    value !== "invalid_key" &&
+    value !== "invalid_password" &&
+    value !== "port_in_use"
+  ) {
+    throw new Error("El backend devolvió un fallo de túnel inválido");
+  }
+  return value;
+}
+
+function parseTunnel(value: unknown): TunnelDto {
+  const tunnel = asRecord(value);
+  const failure = readOptionalStringField(tunnel.failure, "failure");
+  return {
+    id: readNumber(tunnel.id, "id"),
+    sessionId: readNumber(tunnel.sessionId, "sessionId"),
+    name: readString(tunnel.name, "name"),
+    kind: readTunnelKind(tunnel.kind),
+    bindAddress: readOptionalStringField(tunnel.bindAddress, "bindAddress"),
+    bindPort: readOptionalNumberField(tunnel.bindPort, "bindPort"),
+    remoteBind: readOptionalStringField(tunnel.remoteBind, "remoteBind"),
+    remotePort: readOptionalNumberField(tunnel.remotePort, "remotePort"),
+    targetHost: readOptionalStringField(tunnel.targetHost, "targetHost"),
+    targetPort: readOptionalNumberField(tunnel.targetPort, "targetPort"),
+    allowLan: readBoolean(tunnel.allowLan, "allowLan"),
+    autoStart: readBoolean(tunnel.autoStart, "autoStart"),
+    status: readTunnelStatus(tunnel.status),
+    ...(failure === undefined ? {} : { failure: readTunnelFailure(failure) }),
+    bytesIn: readNumber(tunnel.bytesIn, "bytesIn"),
+    bytesOut: readNumber(tunnel.bytesOut, "bytesOut"),
+    connections: readNumber(tunnel.connections, "connections"),
+  };
+}
+
+function parseTunnelList(value: unknown): TunnelDto[] {
+  if (!Array.isArray(value)) {
+    throw new Error("El backend devolvió una lista de túneles inválida");
+  }
+  return value.map(parseTunnel);
+}
+
+function parseTunnelStart(value: unknown): TunnelStartResponse {
+  const response = asRecord(value);
+  switch (response.kind) {
+    case "started":
+      return { kind: "started" };
+    case "needs": {
+      const prompt = response.prompt;
+      if (prompt !== "host_key" && prompt !== "password" && prompt !== "passphrase") {
+        throw new Error("El backend devolvió una petición de túnel inválida");
+      }
+      const fingerprint = readOptionalStringField(response.fingerprint, "fingerprint");
+      return {
+        kind: "needs",
+        prompt,
+        ...(fingerprint === undefined ? {} : { fingerprint }),
+      };
+    }
+    case "failed":
+      return { kind: "failed", failure: readTunnelFailure(response.failure) };
+    default:
+      throw new Error("El backend devolvió una respuesta de túnel desconocida");
+  }
 }
 
 function parseEntry(value: unknown): EntryDto {
@@ -465,6 +607,43 @@ export async function listTransfers(): Promise<TransferDto[]> {
   return parseTransferList(await invoke<unknown>("list_transfers"));
 }
 
+/** Lista los túneles guardados con su estado en vivo. */
+export async function listTunnels(): Promise<TunnelDto[]> {
+  return parseTunnelList(await invoke<unknown>("tunnel_list"));
+}
+
+/** Crea o actualiza un túnel sin enviar secretos. */
+export async function saveTunnel(input: TunnelInput): Promise<TunnelDto> {
+  return parseTunnel(await invoke<unknown>("tunnel_save", { input }));
+}
+
+/** Borra un túnel, deteniéndolo antes si está activo. */
+export async function deleteTunnel(id: number): Promise<void> {
+  await invoke("tunnel_delete", { id });
+}
+
+/** Enciende un túnel con los secretos que la UI haya recogido. */
+export async function startTunnel(
+  id: number,
+  password?: string,
+  passphrase?: string,
+  approvedFingerprint?: string,
+): Promise<TunnelStartResponse> {
+  return parseTunnelStart(
+    await invoke<unknown>("tunnel_start", {
+      id,
+      password: password ?? null,
+      passphrase: passphrase ?? null,
+      approvedFingerprint: approvedFingerprint ?? null,
+    }),
+  );
+}
+
+/** Apaga el túnel indicado. */
+export async function stopTunnel(id: number): Promise<void> {
+  await invoke("tunnel_stop", { id });
+}
+
 /** Devuelve el directorio inicial de SFTP de la conexión indicada. */
 export async function sftpHome(connectionId: number): Promise<string> {
   return readString(await invoke<unknown>("sftp_home", { connectionId }), "home");
@@ -512,6 +691,20 @@ export async function onTransfers(listener: (jobs: TransferDto[]) => void): Prom
       listener(parseTransferList(event.payload));
     } catch {
       // Una carga inesperada se ignora sin romper la suscripción.
+    }
+  });
+  return () => {
+    unlisten();
+  };
+}
+
+/** Suscribe la UI a los cambios de estado y contadores de los túneles. */
+export async function onTunnels(listener: (tunnels: TunnelDto[]) => void): Promise<() => void> {
+  const unlisten = await listen<unknown>("tunnels", (event) => {
+    try {
+      listener(parseTunnelList(event.payload));
+    } catch (error) {
+      logUiError("onTunnels", error);
     }
   });
   return () => {

@@ -31,6 +31,10 @@ use crate::transfers::{
     cancel_transfer, clear_transfers, enqueue_download, enqueue_upload, list_transfers,
     transfer_worker,
 };
+use crate::tunnel_commands::{
+    TunnelEmitter, auto_start_tunnels, build_tunnel_manager, tunnel_delete, tunnel_list,
+    tunnel_save, tunnel_start, tunnel_stop,
+};
 use crate::ui_log::log_ui_error;
 
 fn main() {
@@ -49,7 +53,8 @@ fn main() {
             fs::create_dir_all(&data_dir)?;
             let known_hosts_path = data_dir.join("known_hosts");
             let repository = SqliteSessionRepository::open(&data_dir.join("sessions.db"))?;
-            let state = AppState::new(RusshTransport::new(), known_hosts_path, repository);
+            let tunnel_repository = repository.clone();
+            let state = AppState::new(RusshTransport::new(), known_hosts_path.clone(), repository);
             let transfers = Arc::clone(&state.transfers);
             let notify = Arc::clone(&state.notify);
             let fs = state.fs.clone();
@@ -59,6 +64,19 @@ fn main() {
                 notify,
                 fs,
                 Arc::new(app.handle().clone()),
+            ));
+            let tunnel_emitter = Arc::new(TunnelEmitter::new(Arc::new(app.handle().clone())));
+            let tunnel_manager = Arc::new(build_tunnel_manager(
+                &RusshTransport::new(),
+                known_hosts_path,
+                Arc::clone(&tunnel_emitter),
+            ));
+            app.manage(Arc::clone(&tunnel_emitter));
+            app.manage(Arc::clone(&tunnel_manager));
+            tauri::async_runtime::spawn(auto_start_tunnels(
+                tunnel_repository,
+                tunnel_manager,
+                tunnel_emitter,
             ));
             Ok(())
         })
@@ -81,6 +99,11 @@ fn main() {
             cancel_transfer,
             clear_transfers,
             list_transfers,
+            tunnel_list,
+            tunnel_save,
+            tunnel_delete,
+            tunnel_start,
+            tunnel_stop,
             sftp_home,
             sftp_list,
             sftp_mkdir,

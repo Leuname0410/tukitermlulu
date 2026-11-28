@@ -39,6 +39,7 @@ import {
   onTransfers,
   onTunnels,
   saveFolder,
+  saveTunnel,
   sftpChmod,
   sftpHome,
   sftpList,
@@ -706,6 +707,7 @@ describe("typed terminal api", () => {
   });
 
   it("should deliver only well-formed tunnel events when listening", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
     const unlisten = vi.fn();
     vi.mocked(listen).mockResolvedValueOnce(unlisten);
     const listener = vi.fn<(tunnels: TunnelDto[]) => void>();
