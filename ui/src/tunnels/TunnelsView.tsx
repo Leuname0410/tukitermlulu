@@ -31,7 +31,8 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
   const [tunnels, setTunnels] = useState<readonly TunnelDto[]>([]);
   const [editing, setEditing] = useState<TunnelDto | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
-  const [pendingSecrets, setPendingSecrets] = useState<{ password?: string; passphrase?: string; approvedFingerprint?: string }>({});
+  // Solo la huella aprobada espera al siguiente intento; los secretos nunca se guardan en el estado.
+  const [approvedFingerprint, setApprovedFingerprint] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     let active = true;
@@ -78,7 +79,7 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
       if (res.kind === "failed") {
         setTunnels((cur) => cur.map((t) => t.id === id ? { ...t, status: "failed", failure: res.failure } : t));
       }
-      setPendingSecrets({});
+      setApprovedFingerprint(undefined);
     } catch (err) {
       logUiError("tunnels.start", err);
     }
@@ -86,7 +87,7 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
 
   async function handleToggle(id: number, on: boolean): Promise<void> {
     if (on) {
-      setPendingSecrets({});
+      setApprovedFingerprint(undefined);
       await handleStart(id);
     } else {
       try { await stopTunnel(id); } catch (err) { logUiError("tunnels.stop", err); }
@@ -103,26 +104,22 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
     }
   }
 
-  function closePrompt(): void { setPrompt(null); setPendingSecrets({}); }
+  function closePrompt(): void { setPrompt(null); setApprovedFingerprint(undefined); }
 
   async function submitSecret(value: string): Promise<void> {
     if (!prompt) return;
-    const next = { ...pendingSecrets };
-    if (prompt.kind === "password") next.password = value;
-    if (prompt.kind === "passphrase") next.passphrase = value;
-    setPendingSecrets(next);
+    const secret = prompt.kind === "password" ? { password: value } : { passphrase: value };
     const id = prompt.tunnelId;
     setPrompt(null);
-    await handleStart(id, next);
+    await handleStart(id, { ...secret, approvedFingerprint });
   }
 
   async function acceptHostKey(): Promise<void> {
     if (!prompt || prompt.kind !== "host_key") return;
-    const next = { ...pendingSecrets, approvedFingerprint: prompt.fingerprint };
-    setPendingSecrets(next);
+    setApprovedFingerprint(prompt.fingerprint);
     const id = prompt.tunnelId;
     setPrompt(null);
-    await handleStart(id, next);
+    await handleStart(id, { approvedFingerprint: prompt.fingerprint });
   }
 
   const sessionName = (id: number) => sessions.find((s) => s.id === id)?.name ?? `Sesión ${id}`;
