@@ -214,6 +214,25 @@ describe("TunnelsView", () => {
     );
   });
 
+  it("should not keep the password after sending it when a later prompt is answered", async () => {
+    mocks.listTunnels.mockResolvedValue([makeTunnel({ id: 1, name: "DB", status: "stopped" })]);
+    mocks.startTunnel
+      .mockResolvedValueOnce({ kind: "needs", prompt: "password" })
+      .mockResolvedValueOnce({ kind: "needs", prompt: "host_key", fingerprint: "SHA256:abc" })
+      .mockResolvedValueOnce({ kind: "started" });
+
+    render(<TunnelsView sessions={sessions} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Activar DB" }));
+    const dialog = await screen.findByRole("dialog", { name: "Diálogo de secreto" });
+    fireEvent.change(within(dialog).getByLabelText("Contraseña"), { target: { value: "secret" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Conectar" }));
+    await waitFor(() => expect(mocks.startTunnel).toHaveBeenCalledWith(1, "secret", undefined, undefined));
+
+    fireEvent.click(await screen.findByRole("button", { name: /aceptar/i }));
+    await waitFor(() => expect(mocks.startTunnel).toHaveBeenCalledTimes(3));
+    expect(mocks.startTunnel).toHaveBeenLastCalledWith(1, undefined, undefined, "SHA256:abc");
+  });
+
   it("should show invalid key failure and keep switch off when start fails", async () => {
     const tunnel = makeTunnel({ id: 2, name: "Web", status: "stopped" });
     mocks.listTunnels.mockResolvedValue([tunnel]);
