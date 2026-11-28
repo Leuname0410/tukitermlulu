@@ -130,7 +130,17 @@ describe("TunnelsView", () => {
     vi.clearAllMocks();
     mocks.listTunnels.mockResolvedValue([]);
     mocks.onTunnels.mockResolvedValue(() => {});
-    mocks.saveTunnel.mockImplementation(async (input) => makeTunnel({ id: 10, ...input, status: "stopped", bytesIn: 0, bytesOut: 0, connections: 0 }));
+    mocks.saveTunnel.mockImplementation(async (input) =>
+      makeTunnel({
+        id: 10,
+        ...input,
+        remotePort: input.remotePort ?? undefined,
+        status: "stopped",
+        bytesIn: 0,
+        bytesOut: 0,
+        connections: 0,
+      }),
+    );
     mocks.startTunnel.mockResolvedValue({ kind: "started" });
     mocks.stopTunnel.mockResolvedValue(undefined);
     mocks.deleteTunnel.mockResolvedValue(undefined);
