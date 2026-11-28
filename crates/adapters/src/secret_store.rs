@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use keyring::{Entry, Error};
+use tracing::warn;
 use tuki_core::port_errors::SecretError;
 use tuki_core::ports::{SecretKey, SecretStore, SecretString};
 use tuki_core::session::SessionId;
@@ -16,21 +17,48 @@ pub struct InMemorySecretStore {
 
 impl SecretStore for InMemorySecretStore {
     async fn get(&self, key: &SecretKey) -> Result<Option<SecretString>, SecretError> {
-        let values = self.values.lock().map_err(|_| SecretError::Io)?;
+        let values = self.values.lock().map_err(|error| {
+            tracing::error!(event = "secret_store", operation = "in_memory_get", error = ?error);
+            SecretError::Io
+        })?;
+        tracing::debug!(
+            event = "secret_store",
+            operation = "get",
+            session = key.session.get(),
+            result = "ok"
+        );
         Ok(values
             .get(&key.session)
             .map(|value| SecretString::new(value.expose())))
     }
 
     async fn set(&self, key: &SecretKey, value: &SecretString) -> Result<(), SecretError> {
-        let mut values = self.values.lock().map_err(|_| SecretError::Io)?;
+        let mut values = self.values.lock().map_err(|error| {
+            tracing::error!(event = "secret_store", operation = "in_memory_set", error = ?error);
+            SecretError::Io
+        })?;
         values.insert(key.session, SecretString::new(value.expose()));
+        tracing::debug!(
+            event = "secret_store",
+            operation = "set",
+            session = key.session.get(),
+            result = "ok"
+        );
         Ok(())
     }
 
     async fn delete(&self, key: &SecretKey) -> Result<(), SecretError> {
-        let mut values = self.values.lock().map_err(|_| SecretError::Io)?;
+        let mut values = self.values.lock().map_err(|error| {
+            tracing::error!(event = "secret_store", operation = "in_memory_delete", error = ?error);
+            SecretError::Io
+        })?;
         values.remove(&key.session);
+        tracing::debug!(
+            event = "secret_store",
+            operation = "delete",
+            session = key.session.get(),
+            result = "ok"
+        );
         Ok(())
     }
 }
@@ -58,8 +86,9 @@ impl KeyringSecretStore {
     }
 }
 
-/// Traduce fallos del backend sin propagar detalles que puedan contener secretos.
-fn map_keyring_error(error: Error) -> SecretError {
+/// Traduce y registra fallos del backend sin propagar detalles que puedan contener secretos.
+fn map_keyring_error(operation: &str, error: Error) -> SecretError {
+    warn!(event = "secret_store", operation, error = ?error);
     match error {
         Error::NoStorageAccess(_) | Error::PlatformFailure(_) => SecretError::Unavailable,
         _ => SecretError::Io,
@@ -69,42 +98,82 @@ fn map_keyring_error(error: Error) -> SecretError {
 impl SecretStore for KeyringSecretStore {
     async fn get(&self, key: &SecretKey) -> Result<Option<SecretString>, SecretError> {
         let (service, user) = self.entry_data(key);
+        let session = key.session.get();
         tokio::task::spawn_blocking(move || {
-            let entry = Entry::new(&service, &user).map_err(map_keyring_error)?;
+            let entry =
+                Entry::new(&service, &user).map_err(|error| map_keyring_error("get", error))?;
             match entry.get_password() {
                 Ok(password) => Ok(Some(SecretString::new(password))),
                 Err(Error::NoEntry) => Ok(None),
-                Err(error) => Err(map_keyring_error(error)),
+                Err(error) => Err(map_keyring_error("get", error)),
             }
         })
         .await
-        .map_err(|_| SecretError::Io)?
+        .map_err(|error| {
+            tracing::error!(event = "secret_store", operation = "keyring_get", error = ?error);
+            SecretError::Io
+        })?
+        .inspect(|value| {
+            tracing::debug!(
+                event = "secret_store",
+                operation = "get",
+                session,
+                found = value.is_some(),
+                result = "ok"
+            );
+        })
     }
 
     async fn set(&self, key: &SecretKey, value: &SecretString) -> Result<(), SecretError> {
         let (service, user) = self.entry_data(key);
         let secret = SecretString::new(value.expose());
+        let session = key.session.get();
         tokio::task::spawn_blocking(move || {
-            let entry = Entry::new(&service, &user).map_err(map_keyring_error)?;
+            let entry =
+                Entry::new(&service, &user).map_err(|error| map_keyring_error("set", error))?;
             entry
                 .set_password(secret.expose())
-                .map_err(map_keyring_error)
+                .map_err(|error| map_keyring_error("set", error))
         })
         .await
-        .map_err(|_| SecretError::Io)?
+        .map_err(|error| {
+            tracing::error!(event = "secret_store", operation = "keyring_set", error = ?error);
+            SecretError::Io
+        })?
+        .inspect(|()| {
+            tracing::debug!(
+                event = "secret_store",
+                operation = "set",
+                session,
+                result = "ok"
+            );
+        })
     }
 
     async fn delete(&self, key: &SecretKey) -> Result<(), SecretError> {
         let (service, user) = self.entry_data(key);
+        let session = key.session.get();
         tokio::task::spawn_blocking(move || {
-            let entry = Entry::new(&service, &user).map_err(map_keyring_error)?;
+            let entry =
+                Entry::new(&service, &user).map_err(|error| map_keyring_error("delete", error))?;
             match entry.delete_credential() {
                 Ok(()) | Err(Error::NoEntry) => Ok(()),
-                Err(error) => Err(map_keyring_error(error)),
+                Err(error) => Err(map_keyring_error("delete", error)),
             }
         })
         .await
-        .map_err(|_| SecretError::Io)?
+        .map_err(|error| {
+            tracing::error!(event = "secret_store", operation = "keyring_delete", error = ?error);
+            SecretError::Io
+        })?
+        .inspect(|()| {
+            tracing::debug!(
+                event = "secret_store",
+                operation = "delete",
+                session,
+                result = "ok"
+            );
+        })
     }
 }
 

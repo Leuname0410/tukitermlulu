@@ -65,6 +65,14 @@ const TUNNEL_COLUMNS: &str = "id, session_id, name, kind, bind_address, bind_por
 /// Inserción o actualización de un túnel; nunca incluye credenciales.
 const UPSERT_TUNNEL: &str = "INSERT INTO tunnels (id, session_id, name, kind, bind_address, bind_port, remote_bind, remote_port, target_host, target_port, allow_lan, auto_start) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id, name=excluded.name, kind=excluded.kind, bind_address=excluded.bind_address, bind_port=excluded.bind_port, remote_bind=excluded.remote_bind, remote_port=excluded.remote_port, target_host=excluded.target_host, target_port=excluded.target_port, allow_lan=excluded.allow_lan, auto_start=excluded.auto_start";
 
+/// Registra un error convertido sin exponer SQL ni valores de las filas.
+macro_rules! log_conversion {
+    ($operation:literal, $error:expr, $result:expr) => {{
+        tracing::warn!(event = "repository", operation = $operation, error = ?$error);
+        $result
+    }};
+}
+
 /// Repositorio de sesiones y carpetas sobre una conexión SQLite compartida.
 #[derive(Clone)]
 pub struct SqliteSessionRepository {
@@ -76,6 +84,7 @@ impl SqliteSessionRepository {
     pub fn open(path: &Path) -> Result<Self, RepositoryError> {
         let mut conn = rusqlite::Connection::open(path).map_err(map_db)?;
         initialize(&mut conn)?;
+        tracing::info!(event = "repository", operation = "open", result = "ok");
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -85,6 +94,7 @@ impl SqliteSessionRepository {
     pub fn in_memory() -> Result<Self, RepositoryError> {
         let mut conn = rusqlite::Connection::open_in_memory().map_err(map_db)?;
         initialize(&mut conn)?;
+        tracing::debug!(event = "repository", operation = "in_memory", result = "ok");
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -97,12 +107,24 @@ impl SqliteSessionRepository {
         F: FnOnce(&rusqlite::Connection) -> Result<T, RepositoryError> + Send + 'static,
     {
         let conn = Arc::clone(&self.conn);
-        tokio::task::spawn_blocking(move || {
-            let guard = conn.lock().map_err(|_| RepositoryError::Io)?;
+        let result = tokio::task::spawn_blocking(move || {
+            let guard = conn.lock().map_err(|error| {
+                tracing::error!(event = "repository", operation = "lock_connection", error = ?error);
+                RepositoryError::Io
+            })?;
             operation(&guard)
         })
         .await
-        .map_err(|_| RepositoryError::Io)?
+        .map_err(|error| {
+            tracing::error!(event = "repository", operation = "spawn_blocking", error = ?error);
+            RepositoryError::Io
+        })?;
+        if let Err(ref error) = result {
+            tracing::warn!(event = "repository", operation = "run", result = ?error);
+        } else {
+            tracing::debug!(event = "repository", operation = "run", result = "ok");
+        }
+        result
     }
 }
 
@@ -364,7 +386,8 @@ fn migrate(conn: &mut rusqlite::Connection) -> Result<(), RepositoryError> {
     let current: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(map_db)?;
-    let current = usize::try_from(current).map_err(|_| RepositoryError::Io)?;
+    let current = usize::try_from(current)
+        .map_err(|error| log_conversion!("migrate_version", error, RepositoryError::Io))?;
     if current > MIGRATIONS.len() {
         return Err(RepositoryError::Io);
     }
@@ -372,7 +395,8 @@ fn migrate(conn: &mut rusqlite::Connection) -> Result<(), RepositoryError> {
     for sql in &MIGRATIONS[current..] {
         tx.execute_batch(sql).map_err(map_db)?;
     }
-    let version = u32::try_from(MIGRATIONS.len()).map_err(|_| RepositoryError::Io)?;
+    let version = u32::try_from(MIGRATIONS.len())
+        .map_err(|error| log_conversion!("migrate_version", error, RepositoryError::Io))?;
     tx.pragma_update(None, "user_version", version)
         .map_err(map_db)?;
     tx.commit().map_err(map_db)
@@ -389,11 +413,11 @@ fn map_db(error: rusqlite::Error) -> RepositoryError {
 }
 
 fn id_to_db(value: u64) -> Result<i64, RepositoryError> {
-    i64::try_from(value).map_err(|_| RepositoryError::Io)
+    i64::try_from(value).map_err(|error| log_conversion!("id_to_db", error, RepositoryError::Io))
 }
 
 fn id_from_db(value: i64) -> Result<u64, RepositoryError> {
-    u64::try_from(value).map_err(|_| RepositoryError::Io)
+    u64::try_from(value).map_err(|error| log_conversion!("id_from_db", error, RepositoryError::Io))
 }
 
 fn as_bool(value: i64) -> bool {
@@ -429,7 +453,8 @@ fn folder_from_row(row: &Row<'_>) -> Result<Folder, RepositoryError> {
     let parent = parent
         .map(|value| id_from_db(value).map(FolderId::new))
         .transpose()?;
-    Folder::new(id, &name, parent).map_err(|_| RepositoryError::Io)
+    Folder::new(id, &name, parent)
+        .map_err(|error| log_conversion!("folder_from_row", error, RepositoryError::Io))
 }
 
 /// Reconstruye una sesión; cualquier fila inválida se reporta como `Io`.
@@ -437,12 +462,13 @@ fn session_from_row(row: &Row<'_>) -> Result<Session, RepositoryError> {
     let id = SessionId::new(id_from_db(row.get(0).map_err(map_db)?)?);
     let name: String = row.get(1).map_err(map_db)?;
     let hostname = Hostname::new(&row.get::<_, String>(2).map_err(map_db)?)
-        .map_err(|_| RepositoryError::Io)?;
-    let port =
-        u16::try_from(row.get::<_, i64>(3).map_err(map_db)?).map_err(|_| RepositoryError::Io)?;
-    let port = Port::new(port).map_err(|_| RepositoryError::Io)?;
+        .map_err(|error| log_conversion!("session_from_row", error, RepositoryError::Io))?;
+    let port = u16::try_from(row.get::<_, i64>(3).map_err(map_db)?)
+        .map_err(|error| log_conversion!("session_from_row", error, RepositoryError::Io))?;
+    let port = Port::new(port)
+        .map_err(|error| log_conversion!("session_from_row", error, RepositoryError::Io))?;
     let username = Username::new(&row.get::<_, String>(4).map_err(map_db)?)
-        .map_err(|_| RepositoryError::Io)?;
+        .map_err(|error| log_conversion!("session_from_row", error, RepositoryError::Io))?;
     let kind: String = row.get(5).map_err(map_db)?;
     let remember: i64 = row.get(6).map_err(map_db)?;
     let key_path: Option<String> = row.get(7).map_err(map_db)?;
@@ -455,7 +481,7 @@ fn session_from_row(row: &Row<'_>) -> Result<Session, RepositoryError> {
         },
         "key" => AuthMethod::PublicKey {
             key: KeyRef::new(key_path.as_deref().ok_or(RepositoryError::Io)?)
-                .map_err(|_| RepositoryError::Io)?,
+                .map_err(|error| log_conversion!("session_from_row", error, RepositoryError::Io))?,
             has_passphrase: as_bool(has_passphrase),
         },
         _ => return Err(RepositoryError::Io),
@@ -470,7 +496,7 @@ fn session_from_row(row: &Row<'_>) -> Result<Session, RepositoryError> {
     };
     Session::new(id, &name, host, auth, folder)
         .map(|session| session.with_shell_integration(as_bool(shell_integration)))
-        .map_err(|_| RepositoryError::Io)
+        .map_err(|error| log_conversion!("session_from_row", error, RepositoryError::Io))
 }
 
 /// Reconstruye un túnel revalidando la fila; nunca incluye su contenido en el error.
@@ -480,10 +506,13 @@ fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
         tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = raw_id, result = ?error);
     })?;
     let spec = (|| -> Result<TunnelSpec, RepositoryError> {
-        let port_value = |value: i64| -> Result<Port, RepositoryError> {
-            Port::new(u16::try_from(value).map_err(|_| RepositoryError::Io)?)
-                .map_err(|_| RepositoryError::Io)
-        };
+        let port_value =
+            |value: i64| -> Result<Port, RepositoryError> {
+                Port::new(u16::try_from(value).map_err(|error| {
+                    log_conversion!("tunnel_from_row", error, RepositoryError::Io)
+                })?)
+                .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))
+            };
         let required_port = |value: Option<i64>| -> Result<Port, RepositoryError> {
             port_value(value.ok_or(RepositoryError::Io)?)
         };
@@ -491,12 +520,12 @@ fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
             let ip = value
                 .ok_or(RepositoryError::Io)?
                 .parse::<IpAddr>()
-                .map_err(|_| RepositoryError::Io)?;
+                .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))?;
             Ok(BindAddress::new(ip))
         };
         let target = |host: Option<String>, port: Option<i64>| {
             let host = Hostname::new(&host.ok_or(RepositoryError::Io)?)
-                .map_err(|_| RepositoryError::Io)?;
+                .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))?;
             Ok((host, required_port(port)?))
         };
 
@@ -521,7 +550,7 @@ fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
                     host.as_str(),
                     port,
                 )
-                .map_err(|_| RepositoryError::Io)?
+                .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))?
             }
             "remote" => {
                 let bind = match remote_bind.as_deref() {
@@ -536,7 +565,7 @@ fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
                     host.as_str(),
                     port,
                 )
-                .map_err(|_| RepositoryError::Io)?
+                .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))?
             }
             "dynamic" => TunnelKind::Dynamic {
                 bind: bind_value(bind)?,
@@ -552,7 +581,7 @@ fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
             allow_lan,
             auto_start,
         )
-        .map_err(|_| RepositoryError::Io)
+        .map_err(|error| log_conversion!("tunnel_from_row", error, RepositoryError::Io))
     })();
     spec.inspect_err(|&error| {
         tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = id, result = ?error);

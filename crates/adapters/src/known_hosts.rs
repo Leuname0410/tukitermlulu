@@ -11,6 +11,14 @@ use tuki_core::ports::{HostKeyFingerprint, HostKeyStatus, HostKeyVerifier};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Registra un error de I/O y devuelve el error de dominio equivalente.
+macro_rules! log_host_error {
+    ($operation:literal, $error:expr) => {{
+        tracing::warn!(event = "known_hosts", operation = $operation, error = ?$error);
+        HostKeyError::Io
+    }};
+}
+
 /// Verificador persistente; la ruta del archivo la decide la composition root.
 #[derive(Debug)]
 pub struct FileHostKeyVerifier {
@@ -30,10 +38,13 @@ impl FileHostKeyVerifier {
             .file_name()
             .and_then(|value| value.to_str())
             .unwrap_or("known_hosts");
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
+        let stamp = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_nanos(),
+            Err(error) => {
+                tracing::warn!(event = "known_hosts", operation = "temp_timestamp", error = ?error);
+                0
+            }
+        };
         let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         parent.join(format!(".{name}.{stamp}-{unique}.tmp"))
     }
@@ -94,8 +105,15 @@ impl HostKeyVerifier for FileHostKeyVerifier {
         validate(fingerprint)?;
         let content = match tokio::fs::read_to_string(&self.path).await {
             Ok(content) => content,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(HostKeyStatus::Unknown),
-            Err(_) => return Err(HostKeyError::Io),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                tracing::debug!(
+                    event = "known_hosts",
+                    operation = "verify",
+                    result = "unknown_file"
+                );
+                return Ok(HostKeyStatus::Unknown);
+            }
+            Err(error) => return Err(log_host_error!("verify_read", error)),
         };
 
         let key = entry_key(host);
@@ -112,6 +130,7 @@ impl HostKeyVerifier for FileHostKeyVerifier {
                 _ => {}
             }
         }
+        tracing::debug!(event = "known_hosts", operation = "verify", result = ?status);
         Ok(status)
     }
 
@@ -124,8 +143,15 @@ impl HostKeyVerifier for FileHostKeyVerifier {
         let key = entry_key(host);
         let existing = match tokio::fs::read_to_string(&self.path).await {
             Ok(content) => content,
-            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            Err(_) => return Err(HostKeyError::Io),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                tracing::debug!(
+                    event = "known_hosts",
+                    operation = "trust",
+                    result = "new_file"
+                );
+                String::new()
+            }
+            Err(error) => return Err(log_host_error!("trust_read", error)),
         };
 
         let mut lines: Vec<String> = existing
@@ -144,14 +170,15 @@ impl HostKeyVerifier for FileHostKeyVerifier {
             .unwrap_or(Path::new("."));
         tokio::fs::create_dir_all(parent)
             .await
-            .map_err(|_| HostKeyError::Io)?;
+            .map_err(|error| log_host_error!("create_dir", error))?;
         let temp_path = self.temp_path(parent);
         tokio::fs::write(&temp_path, content)
             .await
-            .map_err(|_| HostKeyError::Io)?;
+            .map_err(|error| log_host_error!("write_temp", error))?;
         tokio::fs::rename(&temp_path, &self.path)
             .await
-            .map_err(|_| HostKeyError::Io)?;
+            .map_err(|error| log_host_error!("rename", error))?;
+        tracing::info!(event = "known_hosts", operation = "trust", result = "ok");
         Ok(())
     }
 }

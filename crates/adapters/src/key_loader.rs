@@ -29,9 +29,19 @@ impl KeyLoader for RusshKeyLoader {
         .await;
 
         match result {
-            Ok(loaded) => loaded.map_err(map_error),
+            Ok(Ok(loaded)) => {
+                tracing::debug!(event = "key_loader", operation = "load", result = "ok");
+                Ok(loaded)
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(event = "key_loader", operation = "load", error = ?error);
+                Err(map_error(error))
+            }
             // El hilo de carga terminó sin producir un resultado.
-            Err(_) => Err(KeyError::Io),
+            Err(error) => {
+                tracing::error!(event = "key_loader", operation = "spawn_blocking", error = ?error);
+                Err(KeyError::Io)
+            }
         }
     }
 }
@@ -101,8 +111,12 @@ pub(crate) mod log_capture {
     }
 
     impl Subscriber for LogCapture {
-        fn enabled(&self, _: &Metadata<'_>) -> bool { true }
-        fn new_span(&self, _: &Attributes<'_>) -> Id { Id::from_u64(1) }
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
         fn record(&self, _: &Id, _: &Record<'_>) {}
         fn record_follows_from(&self, _: &Id, _: &Id) {}
         fn event(&self, event: &Event<'_>) {
@@ -141,8 +155,8 @@ mod tests {
     use tuki_core::port_errors::KeyError;
     use tuki_core::ports::KeyLoader;
 
-    use super::log_capture::{capture, run};
     use super::RusshKeyLoader;
+    use super::log_capture::{capture, run};
 
     #[test]
     fn should_log_warn_when_key_load_fails() {

@@ -17,6 +17,14 @@ const MAX_TEMP_ATTEMPTS: u64 = 1024;
 /// Contador de nombres temporales dentro del proceso.
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
+/// Registra un error de I/O y devuelve el error de dominio equivalente.
+macro_rules! log_key_error {
+    ($operation:literal, $error:expr) => {{
+        tracing::warn!(event = "key_file_store", operation = $operation, error = ?$error);
+        KeyError::Io
+    }};
+}
+
 /// Copia llaves al directorio privado sin sobrescribir contenido distinto.
 pub struct FsKeyFileStore {
     dir: PathBuf,
@@ -34,41 +42,66 @@ impl KeyFileStore for FsKeyFileStore {
         let source_path = PathBuf::from(source.path());
         let name = source_path
             .file_name()
-            .ok_or(KeyError::NotFound)?
+            .ok_or_else(|| {
+                tracing::warn!(event = "key_file_store", operation = "source_name");
+                KeyError::NotFound
+            })?
             .to_os_string();
-        let content =
-            Zeroizing::new(tokio::fs::read(&source_path).await.map_err(
-                |error| match error.kind() {
-                    std::io::ErrorKind::NotFound => KeyError::NotFound,
-                    _ => KeyError::Io,
-                },
-            )?);
+        let content = Zeroizing::new(tokio::fs::read(&source_path).await.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                tracing::warn!(event = "key_file_store", operation = "read_source", error = ?error);
+                KeyError::NotFound
+            } else {
+                log_key_error!("read_source", error)
+            }
+        })?);
 
         let mut builder = tokio::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
         builder.mode(0o700);
-        builder.create(&self.dir).await.map_err(|_| KeyError::Io)?;
+        builder
+            .create(&self.dir)
+            .await
+            .map_err(|error| log_key_error!("create_dir", error))?;
 
         for suffix in 0u64.. {
             let candidate = self.dir.join(versioned_name(&name, suffix));
             match tokio::fs::read(&candidate).await.map(Zeroizing::new) {
                 Ok(existing) if existing.as_slice() == content.as_slice() => {
+                    tracing::info!(
+                        event = "key_file_store",
+                        operation = "import",
+                        result = "already_present"
+                    );
                     return to_key_ref(&candidate);
                 }
                 Ok(_) => continue,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     let temp = write_temp(&self.dir, &name, content.as_slice()).await?;
-                    if tokio::fs::rename(&temp, &candidate).await.is_err() {
-                        let _ = tokio::fs::remove_file(&temp).await;
+                    if let Err(error) = tokio::fs::rename(&temp, &candidate).await {
+                        tracing::warn!(event = "key_file_store", operation = "rename", error = ?error);
+                        if let Err(error) = tokio::fs::remove_file(&temp).await {
+                            tracing::warn!(event = "key_file_store", operation = "remove_temp", error = ?error);
+                        }
                         return Err(KeyError::Io);
                     }
+                    tracing::info!(
+                        event = "key_file_store",
+                        operation = "import",
+                        result = "ok"
+                    );
                     return to_key_ref(&candidate);
                 }
-                Err(_) => return Err(KeyError::Io),
+                Err(error) => return Err(log_key_error!("read_candidate", error)),
             }
         }
 
+        tracing::warn!(
+            event = "key_file_store",
+            operation = "import",
+            result = "temp_exhausted"
+        );
         Err(KeyError::Io)
     }
 }
@@ -98,24 +131,40 @@ async fn write_temp(dir: &Path, name: &OsStr, content: &[u8]) -> Result<PathBuf,
         options.mode(0o600);
         match options.open(&temp).await {
             Ok(_) => {
-                if tokio::fs::write(&temp, content).await.is_err() {
-                    let _ = tokio::fs::remove_file(&temp).await;
+                if let Err(error) = tokio::fs::write(&temp, content).await {
+                    tracing::warn!(event = "key_file_store", operation = "write_temp", error = ?error);
+                    if let Err(error) = tokio::fs::remove_file(&temp).await {
+                        tracing::warn!(event = "key_file_store", operation = "remove_temp", error = ?error);
+                    }
                     return Err(KeyError::Io);
                 }
+                tracing::debug!(
+                    event = "key_file_store",
+                    operation = "write_temp",
+                    result = "ok"
+                );
                 return Ok(temp);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err(KeyError::Io),
+            Err(error) => return Err(log_key_error!("open_temp", error)),
         }
     }
 
+    tracing::warn!(
+        event = "key_file_store",
+        operation = "write_temp",
+        result = "attempts_exhausted"
+    );
     Err(KeyError::Io)
 }
 
 /// Construye la referencia sin exponer rutas en los errores.
 fn to_key_ref(path: &Path) -> Result<KeyRef, KeyError> {
-    let path = path.to_str().ok_or(KeyError::Io)?;
-    KeyRef::new(path).map_err(|_| KeyError::Io)
+    let path = path.to_str().ok_or_else(|| {
+        tracing::warn!(event = "key_file_store", operation = "to_key_ref");
+        KeyError::Io
+    })?;
+    KeyRef::new(path).map_err(|error| log_key_error!("to_key_ref", error))
 }
 
 #[cfg(test)]
