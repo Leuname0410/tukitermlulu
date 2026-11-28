@@ -11,7 +11,7 @@ tauri = { version = "2", features = [] }
 tuki-core = { path = "../core" }
 tuki-application = { path = "../application" }
 tuki-adapters = { path = "../adapters" }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 zeroize = { version = "1", features = ["serde"] }
 tracing = "0.1"
