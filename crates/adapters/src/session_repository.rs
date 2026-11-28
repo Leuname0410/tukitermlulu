@@ -325,14 +325,16 @@ fn session_from_row(row: &Row<'_>) -> Result<Session, RepositoryError> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use rusqlite::Connection;
     use tuki_core::auth::{AuthMethod, KeyRef};
     use tuki_core::host::{Host, Hostname, Port, Username};
     use tuki_core::port_errors::RepositoryError;
-    use tuki_core::ports::SessionRepository;
+    use tuki_core::ports::{SessionRepository, TunnelRepository};
     use tuki_core::session::{Folder, FolderId, Session, SessionId};
+    use tuki_core::tunnel::{BindAddress, RemoteBind, TunnelId, TunnelKind, TunnelSpec};
 
     use super::{MIGRATIONS, SqliteSessionRepository};
 
@@ -371,6 +373,39 @@ mod tests {
 
     fn folder(id: u64, parent: Option<FolderId>) -> Folder {
         Folder::new(FolderId::new(id), &format!("folder-{id}"), parent).expect("carpeta válida")
+    }
+
+    fn port(value: u16) -> Port {
+        Port::new(value).expect("puerto válido")
+    }
+
+    fn local(bind: BindAddress) -> TunnelKind {
+        TunnelKind::local(bind, port(8080), "example.com", port(80)).expect("destino válido")
+    }
+
+    fn dynamic() -> TunnelKind {
+        TunnelKind::Dynamic {
+            bind: BindAddress::loopback(),
+            bind_port: port(1080),
+        }
+    }
+
+    fn tunnel(
+        id: u64,
+        session: u64,
+        kind: TunnelKind,
+        allow_lan: bool,
+        auto_start: bool,
+    ) -> TunnelSpec {
+        TunnelSpec::new(
+            TunnelId::new(id),
+            SessionId::new(session),
+            &format!("tunnel-{id}"),
+            kind,
+            allow_lan,
+            auto_start,
+        )
+        .expect("túnel válido")
     }
 
     #[tokio::test]
@@ -649,12 +684,118 @@ mod tests {
             .expect("cerrojo")
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión");
-        assert_eq!(version, 2);
+        assert_eq!(version as usize, MIGRATIONS.len());
         let session = repo
             .get_session(SessionId::new(1))
             .await
             .expect("leer")
             .expect("sesión");
         assert!(session.shell_integration);
+    }
+
+    #[tokio::test]
+    async fn should_persist_filter_and_cascade_tunnels_when_using_repository() {
+        let repo = SqliteSessionRepository::in_memory().expect("repositorio");
+        for (id, name) in [(1, "prod"), (2, "staging")] {
+            repo.save_session(&password_session(id, name, None))
+                .await
+                .expect("guardar sesión");
+        }
+        let remote = TunnelKind::remote(RemoteBind::Localhost, None, "example.com", port(5432))
+            .expect("destino válido");
+        let specs = vec![
+            tunnel(1, 1, local(BindAddress::loopback()), false, true),
+            tunnel(2, 1, remote, false, false),
+            tunnel(3, 1, dynamic(), true, true),
+            tunnel(
+                4,
+                1,
+                local(BindAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED))),
+                true,
+                false,
+            ),
+            tunnel(5, 2, dynamic(), false, true),
+        ];
+        assert_eq!(repo.next_tunnel_id().await.expect("id"), TunnelId::new(1));
+        for spec in &specs {
+            repo.save_tunnel(spec).await.expect("guardar túnel");
+        }
+        assert_eq!(repo.next_tunnel_id().await.expect("id"), TunnelId::new(6));
+        assert_eq!(
+            repo.list_tunnels(Some(SessionId::new(1)))
+                .await
+                .expect("listar"),
+            specs[..4].to_vec()
+        );
+        assert_eq!(
+            repo.list_tunnels(Some(SessionId::new(2)))
+                .await
+                .expect("listar"),
+            specs[4..].to_vec()
+        );
+        assert_eq!(
+            repo.list_tunnels(None).await.expect("listar"),
+            specs.clone()
+        );
+
+        repo.delete_tunnel(TunnelId::new(2)).await.expect("borrar");
+        assert_eq!(
+            repo.delete_tunnel(TunnelId::new(2)).await,
+            Err(RepositoryError::NotFound)
+        );
+        repo.delete_session(SessionId::new(1))
+            .await
+            .expect("borrar sesión");
+        assert!(
+            repo.list_tunnels(Some(SessionId::new(1)))
+                .await
+                .expect("listar")
+                .is_empty()
+        );
+        assert_eq!(
+            repo.list_tunnels(None).await.expect("listar"),
+            specs[4..].to_vec()
+        );
+    }
+
+    #[tokio::test]
+    async fn should_migrate_v2_and_reject_unsafe_tunnels_when_reading() {
+        let dir = tempfile::tempdir().expect("directorio temporal");
+        let path = dir.path().join("sessions.db");
+        {
+            let conn = Connection::open(&path).expect("abrir v2");
+            conn.execute_batch(MIGRATIONS[0]).expect("migración v1");
+            conn.execute_batch(MIGRATIONS[1]).expect("migración v2");
+            conn.execute(
+                "INSERT INTO sessions (id, name, hostname, port, username, auth_kind, remember_password, key_path, key_has_passphrase, folder, shell_integration) \
+                 VALUES (1, 'prod', 'example.com', 22, 'alice', 'password', 1, NULL, 0, NULL, 1)",
+                [],
+            )
+            .expect("sesión v2");
+            conn.pragma_update(None, "user_version", 2_u32)
+                .expect("versión v2");
+        }
+        let repo = SqliteSessionRepository::open(&path).expect("abrir v3");
+        let version: u32 = repo
+            .conn
+            .lock()
+            .expect("cerrojo")
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("versión");
+        assert_eq!(version, 3);
+        assert_eq!(
+            repo.get_session(SessionId::new(1)).await.expect("leer"),
+            Some(password_session(1, "prod", None))
+        );
+        let lan = BindAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        repo.save_tunnel(&tunnel(1, 1, local(lan), true, true))
+            .await
+            .expect("guardar túnel");
+        repo.conn
+            .lock()
+            .expect("cerrojo")
+            .execute("UPDATE tunnels SET allow_lan = 0 WHERE id = 1", [])
+            .expect("manipular fila");
+        assert_eq!(repo.list_tunnels(None).await, Err(RepositoryError::Io));
     }
 }

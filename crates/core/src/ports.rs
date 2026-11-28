@@ -724,4 +724,17 @@ mod tests {
             .returning(|_| Box::pin(async {}));
         block_on(runner.stop_connection(ConnectionId::new(9)));
     }
+
+    #[test]
+    fn should_mock_tunnel_repository_when_managing_tunnel_ids() {
+        let mut mock = MockTunnelRepository::new();
+        mock.expect_next_tunnel_id()
+            .once()
+            .returning(|| Box::pin(async { Ok(TunnelId::new(4)) }));
+        mock.expect_delete_tunnel()
+            .once()
+            .returning(|_| Box::pin(async { Ok(()) }));
+        assert_eq!(block_on(mock.next_tunnel_id()).unwrap(), TunnelId::new(4));
+        assert!(block_on(mock.delete_tunnel(TunnelId::new(4))).is_ok());
+    }
 }
