@@ -111,6 +111,15 @@ T-31b: descartado. El e2e del cliente Windows está en T-31a; los servidores Win
 | T-70e | APPROVE | 1 | 5 | `open_pty(Some(cmd))` = `request_pty` + `exec`; sonda válida en sh, cmd y PowerShell 5.1 |
 | T-70f | APPROVE | 1 | 14 | ADR-008 revisado: "**Error NNNNN** · mensaje" (`ErrorMessage`); fallos de túnel 10801–10804. MINOR: `tunnelModel.ts` duplica esos códigos como fallback |
 
+| T-80a | APPROVE | 1 | 10 | versión `0.1.0-beta.1` (MSI `wix.version` 0.1.0.1), `CHANGELOG.md`, tags `v*-*` como prerelease. NSIS 4,7 MB / MSI 6,8 MB |
+| T-80b | APPROVE | 1 | 8 | `SECURITY.md` (Security Advisories privados), plantillas de issue y PR con `Error NNNNN` y aviso de secretos |
+| T-80c | APPROVE | 1 | 9 | test de catálogo completo (`examples()` exhaustivos); la UI ya no duplica los códigos de túnel |
+
+**Beta 1 lista para etiquetar.** Pendiente humano:
+- crear el tag `v0.1.0-beta.1` (dispara `release.yml` en los 3 SO);
+- activar *Private vulnerability reporting* en GitHub;
+- QA manual (T-36) y aprobar ADR-001.
+
 **ADRs (2026-11-28):** 002–008 aceptados con las revisiones del humano; ADR-001 sigue Propuesto.
 
 ## F8: cerrada (2026-11-28). Rama final `feat/T-40h-tunnels-ui`; mergeada a `main` junto con la revisión, la auditoría y los códigos de error.
