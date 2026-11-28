@@ -17,6 +17,11 @@ fn bundle_config() -> serde_json::Value {
         .clone()
 }
 
+fn release_workflow() -> String {
+    let path = manifest_dir().join("../../.github/workflows/release.yml");
+    std::fs::read_to_string(&path).expect("release.yml debe existir")
+}
+
 fn field<'a>(config: &'a serde_json::Value, path: &[&str]) -> &'a serde_json::Value {
     let mut current = config;
     for key in path {
@@ -130,4 +135,15 @@ fn should_be_numeric_four_part_version_when_reading_wix_config() {
             .all(|part| !part.is_empty() && part.chars().all(|digit| digit.is_ascii_digit())),
         "wix.version debe ser numérico"
     );
+}
+
+#[test]
+fn should_call_pinned_tauri_cli_when_reading_release_workflow() {
+    let workflow = release_workflow();
+
+    assert!(
+        !workflow.contains("tauriScript: npm"),
+        "tauri-action antepone `run` cuando tauriScript empieza por npm"
+    );
+    assert!(workflow.contains("tauriScript: node ../../ui/node_modules/@tauri-apps/cli/tauri.js"));
 }
