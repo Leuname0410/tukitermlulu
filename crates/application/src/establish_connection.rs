@@ -148,6 +148,7 @@ mod tests {
     fn block_on<F: Future>(future: F) -> F::Output { let mut context = Context::from_waker(Waker::noop()); let mut future = std::pin::pin!(future); match future.as_mut().poll(&mut context) { Poll::Ready(output) => output, Poll::Pending => panic!("future pending") } }
     fn conn() -> ConnectionId { ConnectionId::new(1) }
     fn fp() -> HostKeyFingerprint { HostKeyFingerprint::new("SHA256:abc").unwrap() }
+    fn other_fp() -> HostKeyFingerprint { HostKeyFingerprint::new("SHA256:stale").unwrap() }
 
     fn session(auth: AuthMethod) -> Session {
         let host = Host { hostname: Hostname::new("example.com").unwrap(), port: Port::default(), username: Username::new("alice").unwrap() };
@@ -163,7 +164,7 @@ mod tests {
     enum Auth { Password, Key, Reject, None }
 
     /// Mocks de la secuencia de establecimiento; `close_error` fuerza un fallo al cerrar.
-    fn mocks(status: HostKeyStatus, auth: Auth, close_error: bool) -> (MockSshTransport, MockHostKeyVerifier, MockKeyLoader, MockSecretStore) {
+    fn mocks(status: HostKeyStatus, auth: Auth, close_error: bool, trust_times: usize) -> (MockSshTransport, MockHostKeyVerifier, MockKeyLoader, MockSecretStore) {
         let mut transport = MockSshTransport::new();
         transport.expect_connect().once().returning(|_| Box::pin(async { Ok(Connected { id: conn(), fingerprint: fp() }) }));
         let mut keys = MockKeyLoader::new();
@@ -181,7 +182,7 @@ mod tests {
         else { transport.expect_close().times(closes).returning(|_| Box::pin(async { Ok(()) })); }
         let mut verifier = MockHostKeyVerifier::new();
         verifier.expect_verify().once().returning(move |_, _| Box::pin(async move { Ok(status) }));
-        verifier.expect_trust().times(0).returning(|_, _| Box::pin(async { Ok(()) }));
+        verifier.expect_trust().times(trust_times).withf(|host, fingerprint| host.hostname.as_str() == "example.com" && fingerprint.as_str() == "SHA256:abc").returning(|_, _| Box::pin(async { Ok(()) }));
         let mut secrets = MockSecretStore::new();
         secrets.expect_get().times(0).returning(|_| Box::pin(async { Ok(None) }));
         (transport, verifier, keys, secrets)
@@ -190,7 +191,7 @@ mod tests {
     #[test]
     fn should_authenticate_with_typed_password_when_host_key_is_known() {
         let session = password_session(); let password = SecretString::new("pw");
-        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Password, false);
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Password, false, 0);
         let outcome = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, Some(&password), None))).unwrap();
         assert!(matches!(outcome, EstablishOutcome::Authenticated { connection } if connection == conn()));
     }
@@ -198,7 +199,7 @@ mod tests {
     #[test]
     fn should_authenticate_with_key_when_host_key_is_known() {
         let session = key_session();
-        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Key, false);
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Key, false, 0);
         let outcome = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, None, None))).unwrap();
         assert!(matches!(outcome, EstablishOutcome::Authenticated { connection } if connection == conn()));
     }
@@ -206,7 +207,7 @@ mod tests {
     #[test]
     fn should_need_host_key_approval_and_close_when_fingerprint_is_unknown() {
         let session = password_session(); let password = SecretString::new("pw");
-        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Unknown, Auth::None, false);
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Unknown, Auth::None, false, 0);
         let outcome = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, Some(&password), None))).unwrap();
         assert!(matches!(outcome, EstablishOutcome::NeedsHostKeyApproval { fingerprint } if fingerprint == fp()));
     }
@@ -214,7 +215,7 @@ mod tests {
     #[test]
     fn should_fail_and_close_when_password_is_rejected() {
         let session = password_session(); let password = SecretString::new("pw");
-        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Reject, false);
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Reject, false, 0);
         let error = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, Some(&password), None))).unwrap_err();
         assert!(matches!(error, ConnectError::Transport(TransportError::AuthenticationRejected)));
     }
@@ -222,7 +223,7 @@ mod tests {
     #[test]
     fn should_report_close_error_when_close_fails_without_another_error() {
         let session = password_session(); let password = SecretString::new("pw");
-        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Unknown, Auth::None, true);
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Unknown, Auth::None, true, 0);
         let error = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, Some(&password), None))).unwrap_err();
         assert!(matches!(error, ConnectError::Close));
     }
@@ -230,8 +231,34 @@ mod tests {
     #[test]
     fn should_keep_original_error_when_close_also_fails() {
         let session = password_session(); let password = SecretString::new("pw");
-        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Reject, true);
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Known, Auth::Reject, true, 0);
         let error = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, Some(&password), None))).unwrap_err();
         assert!(matches!(error, ConnectError::Transport(TransportError::AuthenticationRejected)));
+    }
+
+    #[test]
+    fn should_trust_and_authenticate_when_changed_fingerprint_is_exactly_approved() {
+        let session = password_session(); let password = SecretString::new("pw"); let approved = fp();
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Changed, Auth::Password, false, 1);
+        let request = EstablishRequest { session: &session, password: Some(&password), passphrase: None, approved_fingerprint: Some(&approved) };
+        let outcome = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request)).unwrap();
+        assert!(matches!(outcome, EstablishOutcome::Authenticated { connection } if connection == conn()));
+    }
+
+    #[test]
+    fn should_reject_stale_approval_when_host_key_changed_again() {
+        let session = password_session(); let password = SecretString::new("pw"); let approved = other_fp();
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Changed, Auth::None, false, 0);
+        let request = EstablishRequest { session: &session, password: Some(&password), passphrase: None, approved_fingerprint: Some(&approved) };
+        let error = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request)).unwrap_err();
+        assert!(matches!(error, ConnectError::HostKeyChanged { fingerprint } if fingerprint == fp()));
+    }
+
+    #[test]
+    fn should_reject_changed_fingerprint_when_approval_is_missing() {
+        let session = password_session(); let password = SecretString::new("pw");
+        let (transport, verifier, keys, secrets) = mocks(HostKeyStatus::Changed, Auth::None, false, 0);
+        let error = block_on(EstablishConnection::new(transport, verifier, keys, secrets).execute(request(&session, Some(&password), None))).unwrap_err();
+        assert!(matches!(error, ConnectError::HostKeyChanged { fingerprint } if fingerprint == fp()));
     }
 }

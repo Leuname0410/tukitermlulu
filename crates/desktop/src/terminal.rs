@@ -1004,6 +1004,28 @@ mod tests {
     }
 
     #[test]
+    fn should_expose_fingerprint_and_kind_when_host_key_changed_error_is_serialized() {
+        let error = CommandError::from_connect(ConnectError::HostKeyChanged {
+            fingerprint: HostKeyFingerprint::new("SHA256:changed").unwrap(),
+        });
+
+        let json = serde_json::to_value(&error).unwrap();
+
+        assert_eq!(json["kind"], "host_key_changed");
+        assert_eq!(json["fingerprint"], "SHA256:changed");
+    }
+
+    #[test]
+    fn should_forward_approved_fingerprint_when_building_a_domain_request() {
+        let mut request = args();
+        request.approved_fingerprint = Some("SHA256:changed".to_owned());
+
+        let (_, _, _, _, approved) = to_domain(&request, None).unwrap();
+
+        assert_eq!(approved.unwrap().as_str(), "SHA256:changed");
+    }
+
+    #[test]
     fn should_serialize_code_when_command_error_comes_from_transfer_error() {
         let error = CommandError::from_coded("io", TransferError::LocalIo);
 

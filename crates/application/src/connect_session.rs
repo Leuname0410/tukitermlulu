@@ -222,10 +222,27 @@ mod tests {
     }
 
     #[test]
-    fn should_fail_without_trusting_when_host_key_changed_even_if_approved() {
+    fn should_trust_and_connect_when_changed_fingerprint_is_exactly_approved() {
         let session = password_session(false); let password = SecretString::new("pw"); let approved = fp();
+        let (transport, verifier, _) = sequenced(HostKeyStatus::Changed, 1, Some("pw"));
+        let use_case = ConnectSession::new(transport, verifier, MockKeyLoader::new(), empty_secrets());
+        let outcome = block_on(use_case.execute(request(&session, Some(&password), None, Some(&approved)))).unwrap();
+        assert!(matches!(outcome, ConnectOutcome::Connected { .. }));
+    }
+
+    #[test]
+    fn should_fail_without_trusting_when_changed_approval_does_not_match() {
+        let session = password_session(false); let password = SecretString::new("pw"); let approved = other_fp();
         let use_case = Setup { status: Some(HostKeyStatus::Changed), close: 1, ..Default::default() }.build(&session);
         let error = block_on(use_case.execute(request(&session, Some(&password), None, Some(&approved)))).unwrap_err();
+        assert!(matches!(&error, ConnectError::HostKeyChanged { fingerprint } if *fingerprint == fp()));
+    }
+
+    #[test]
+    fn should_fail_without_trusting_when_host_key_changed_without_approval() {
+        let session = password_session(false); let password = SecretString::new("pw");
+        let use_case = Setup { status: Some(HostKeyStatus::Changed), close: 1, ..Default::default() }.build(&session);
+        let error = block_on(use_case.execute(request(&session, Some(&password), None, None))).unwrap_err();
         assert!(matches!(&error, ConnectError::HostKeyChanged { fingerprint } if *fingerprint == fp()));
     }
 

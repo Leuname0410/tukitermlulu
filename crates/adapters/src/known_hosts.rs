@@ -185,13 +185,63 @@ impl HostKeyVerifier for FileHostKeyVerifier {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt;
+    use std::sync::{Arc, Mutex};
+
     use tempfile::tempdir;
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
     use tuki_core::host::{Host, Hostname, Port, Username};
     use tuki_core::port_errors::HostKeyError;
-    use tuki_core::ports::{HostKeyFingerprint, HostKeyVerifier};
+    use tuki_core::ports::{HostKeyFingerprint, HostKeyStatus, HostKeyVerifier};
 
     use super::FileHostKeyVerifier;
     use crate::key_loader::log_capture::{capture, run};
+
+    #[derive(Default)]
+    struct Fields(Vec<String>);
+
+    impl Visit for Fields {
+        fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+            self.0.push(format!("{}={:?}", field.name(), value));
+        }
+    }
+
+    struct Collector(Arc<Mutex<Fields>>);
+
+    impl Subscriber for Collector {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            self.0.lock().unwrap().0.extend(fields.0);
+        }
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+        fn register_callsite(&self, _: &'static Metadata<'static>) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::always()
+        }
+    }
+
+    fn host() -> Host {
+        Host {
+            hostname: Hostname::new("example.com").unwrap(),
+            port: Port::new(22).unwrap(),
+            username: Username::new("alice").unwrap(),
+        }
+    }
+
+    fn fp(value: &str) -> HostKeyFingerprint {
+        HostKeyFingerprint::new(value).unwrap()
+    }
 
     #[test]
     fn should_log_warn_when_known_hosts_read_fails() {
@@ -213,5 +263,76 @@ mod tests {
             lines.iter().any(|line| line == "WARN verify_read"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn should_replace_previous_entry_when_trusting_a_changed_fingerprint() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        std::fs::write(
+            &path,
+            "[example.com]:22 SHA256:old\n[other]:22 SHA256:keep\n",
+        )
+        .unwrap();
+        let verifier = FileHostKeyVerifier::new(&path);
+
+        run(verifier.trust(&host(), &fp("SHA256:new"))).unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            content
+                .lines()
+                .filter(|line| line.starts_with("[example.com]:22"))
+                .count(),
+            1
+        );
+        assert!(content.contains("[example.com]:22 SHA256:new"));
+        assert!(content.contains("[other]:22 SHA256:keep"));
+        assert_eq!(
+            run(verifier.verify(&host(), &fp("SHA256:new"))).unwrap(),
+            HostKeyStatus::Known
+        );
+        assert_eq!(
+            run(verifier.verify(&host(), &fp("SHA256:old"))).unwrap(),
+            HostKeyStatus::Changed
+        );
+    }
+
+    #[test]
+    fn should_log_truncated_fingerprint_when_trust_replaces_an_entry() {
+        let dir = tempdir().unwrap();
+        let verifier = FileHostKeyVerifier::new(dir.path().join("known_hosts"));
+        let fields = Arc::new(Mutex::new(Fields::default()));
+        let sink = Arc::clone(&fields);
+
+        tracing::subscriber::with_default(Collector(sink), || {
+            tracing::callsite::rebuild_interest_cache();
+            run(verifier.trust(&host(), &fp("SHA256:abcdefghijkl"))).unwrap();
+        });
+
+        let recorded = fields.lock().unwrap().0.join(" ");
+        assert!(recorded.contains("replace"), "{recorded}");
+        assert!(recorded.contains("trusted"), "{recorded}");
+        assert!(recorded.contains("SHA256:abc"), "{recorded}");
+        assert!(!recorded.contains("SHA256:abcdefghijkl"), "{recorded}");
+    }
+
+    #[test]
+    fn should_log_code_when_trust_rejects_a_fingerprint() {
+        let dir = tempdir().unwrap();
+        let verifier = FileHostKeyVerifier::new(dir.path().join("known_hosts"));
+        let fields = Arc::new(Mutex::new(Fields::default()));
+        let sink = Arc::clone(&fields);
+
+        tracing::subscriber::with_default(Collector(sink), || {
+            tracing::callsite::rebuild_interest_cache();
+            assert_eq!(
+                run(verifier.trust(&host(), &fp("deadbeef"))),
+                Err(HostKeyError::InvalidFingerprint)
+            );
+        });
+
+        let recorded = fields.lock().unwrap().0.join(" ");
+        assert!(recorded.contains("code="), "{recorded}");
     }
 }
