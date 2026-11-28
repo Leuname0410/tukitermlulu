@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tuki_core::error_code::ErrorCoded;
 use tuki_core::host::Host;
 use tuki_core::port_errors::HostKeyError;
 use tuki_core::ports::{HostKeyFingerprint, HostKeyStatus, HostKeyVerifier};
@@ -14,8 +15,9 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Registra un error de I/O y devuelve el error de dominio equivalente.
 macro_rules! log_host_error {
     ($operation:literal, $error:expr) => {{
-        tracing::warn!(event = "known_hosts", operation = $operation, error = ?$error);
-        HostKeyError::Io
+        let domain = HostKeyError::Io;
+        tracing::warn!(event = "host_key", operation = $operation, error = ?$error, code = %domain.code());
+        domain
     }};
 }
 
@@ -139,7 +141,10 @@ impl HostKeyVerifier for FileHostKeyVerifier {
         host: &Host,
         fingerprint: &HostKeyFingerprint,
     ) -> Result<(), HostKeyError> {
-        validate(fingerprint)?;
+        if let Err(error) = validate(fingerprint) {
+            tracing::warn!(event = "host_key", operation = "replace", result = "rejected", code = %error.code());
+            return Err(error);
+        }
         let key = entry_key(host);
         let existing = match tokio::fs::read_to_string(&self.path).await {
             Ok(content) => content,
@@ -178,7 +183,8 @@ impl HostKeyVerifier for FileHostKeyVerifier {
         tokio::fs::rename(&temp_path, &self.path)
             .await
             .map_err(|error| log_host_error!("rename", error))?;
-        tracing::info!(event = "known_hosts", operation = "trust", result = "ok");
+        let prefix: String = fingerprint.as_str().chars().take(8).collect();
+        tracing::info!(event = "host_key", operation = "replace", result = "trusted", fingerprint_prefix = %prefix);
         Ok(())
     }
 }
@@ -226,7 +232,10 @@ mod tests {
         }
         fn enter(&self, _: &Id) {}
         fn exit(&self, _: &Id) {}
-        fn register_callsite(&self, _: &'static Metadata<'static>) -> tracing::subscriber::Interest {
+        fn register_callsite(
+            &self,
+            _: &'static Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
             tracing::subscriber::Interest::always()
         }
     }
@@ -313,7 +322,10 @@ mod tests {
         let recorded = fields.lock().unwrap().0.join(" ");
         assert!(recorded.contains("replace"), "{recorded}");
         assert!(recorded.contains("trusted"), "{recorded}");
-        assert!(recorded.contains("SHA256:abc"), "{recorded}");
+        assert!(
+            recorded.contains("fingerprint_prefix=SHA256:a"),
+            "{recorded}"
+        );
         assert!(!recorded.contains("SHA256:abcdefghijkl"), "{recorded}");
     }
 

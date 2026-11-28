@@ -358,7 +358,7 @@ pub trait HostKeyVerifier: Send + Sync {
         host: &Host,
         fingerprint: &HostKeyFingerprint,
     ) -> impl Future<Output = Result<HostKeyStatus, HostKeyError>> + Send;
-    /// Confía explícitamente en la huella (TOFU).
+    /// Confía explícitamente en la huella (TOFU); reemplaza cualquier entrada previa del mismo host y puerto.
     fn trust(
         &self,
         host: &Host,

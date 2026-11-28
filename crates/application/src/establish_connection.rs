@@ -95,6 +95,7 @@ where T: SshTransport, V: HostKeyVerifier, K: KeyLoader, S: SecretStore
             HostKeyStatus::Known => {}
             HostKeyStatus::Unknown if request.approved_fingerprint == Some(&fingerprint) => { self.verifier.trust(&request.session.host, &fingerprint).await?; }
             HostKeyStatus::Unknown => { return Ok(EstablishOutcome::NeedsHostKeyApproval { fingerprint }); }
+            HostKeyStatus::Changed if request.approved_fingerprint == Some(&fingerprint) => { self.verifier.trust(&request.session.host, &fingerprint).await?; }
             HostKeyStatus::Changed => { return Err(ConnectError::HostKeyChanged { fingerprint }); }
         }
         let credential = match &request.session.auth {
