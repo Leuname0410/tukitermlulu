@@ -32,15 +32,38 @@ fn sanitize_message(message: &str) -> String {
 
 /// Registra un error de la UI; el comando nunca falla y no expone secretos.
 #[tauri::command]
-pub(crate) fn log_ui_error(scope: String, message: String) {
+pub(crate) fn log_ui_error(scope: String, message: String, code: Option<u32>) {
     let scope = sanitize_scope(&scope);
     let message = sanitize_message(&message);
-    tracing::warn!(
-        event = "ui_error",
-        operation = "log_ui_error",
-        scope,
-        message
-    );
+    let code = match code {
+        Some(value) if (10_000..=59_999).contains(&value) => Some(value),
+        Some(value) => {
+            tracing::warn!(
+                event = "ui_error",
+                operation = "log_ui_error",
+                scope,
+                result = "invalid_code",
+                value
+            );
+            None
+        }
+        None => None,
+    };
+    match code {
+        Some(code) => tracing::warn!(
+            event = "ui_error",
+            operation = "log_ui_error",
+            scope,
+            message,
+            code
+        ),
+        None => tracing::warn!(
+            event = "ui_error",
+            operation = "log_ui_error",
+            scope,
+            message
+        ),
+    }
 }
 
 #[cfg(test)]

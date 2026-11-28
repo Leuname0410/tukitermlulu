@@ -26,6 +26,7 @@ use tuki_application::connect_tab::{ConnectTab, TabId, TabPassphrases};
 use tuki_application::session_errors::SessionError;
 use tuki_application::transfer_queue::TransferQueue;
 use tuki_core::auth::{AuthMethod, KeyRef};
+use tuki_core::error_code::ErrorCoded;
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::port_errors::{KeyError, RepositoryError, TransportError};
 use tuki_core::ports::{
@@ -132,6 +133,8 @@ pub enum ConnectResponse {
 pub(crate) struct CommandError {
     pub(crate) kind: &'static str,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<u32>,
     fingerprint: Option<String>,
 }
 
@@ -260,11 +263,22 @@ impl From<ConnectOutcome> for ConnectResponse {
 }
 
 impl CommandError {
-    /// Construye un error con el mensaje accionable del dominio.
+    /// Construye un error con el mensaje accionable del dominio, sin código estable.
     pub(crate) fn new(kind: &'static str, message: impl fmt::Display) -> Self {
         Self {
             kind,
             message: message.to_string(),
+            code: None,
+            fingerprint: None,
+        }
+    }
+
+    /// Construye un error tomando el código estable del error tipado.
+    pub(crate) fn from_coded<E: ErrorCoded + fmt::Display>(kind: &'static str, error: E) -> Self {
+        Self {
+            kind,
+            message: error.to_string(),
+            code: Some(error.code().value()),
             fingerprint: None,
         }
     }
@@ -285,33 +299,35 @@ impl CommandError {
 
     /// Traduce los fallos del gestor de sesiones sin filtrar secretos.
     pub(crate) fn from_session(error: SessionError) -> Self {
-        let message = error.to_string();
         let kind = match &error {
             SessionError::Domain(_) => "invalid_input",
             SessionError::Repository(RepositoryError::NotFound) => "not_found",
             SessionError::Repository(RepositoryError::Conflict) => "conflict",
             SessionError::Repository(RepositoryError::Io) | SessionError::Secret(_) => "io",
         };
-        Self {
-            kind,
-            message,
-            fingerprint: None,
-        }
+        Self::from_coded(kind, error)
     }
 
     fn from_connect(error: ConnectError) -> Self {
         let message = error.to_string();
+        let code = error.code().value();
         match error {
             ConnectError::HostKeyChanged { fingerprint } => Self {
                 kind: "host_key_changed",
                 message,
+                code: Some(code),
                 fingerprint: Some(fingerprint.as_str().to_owned()),
             },
             ConnectError::Transport(error) => Self::from_transport(error),
             ConnectError::Key(error) => Self::from_key(error),
-            ConnectError::Secret(error) => Self::new("io", error),
-            ConnectError::HostKey(error) => Self::new("io", error),
-            ConnectError::Close => Self::new("io", message),
+            ConnectError::Secret(error) => Self::from_coded("io", error),
+            ConnectError::HostKey(error) => Self::from_coded("io", error),
+            ConnectError::Close => Self {
+                kind: "io",
+                message,
+                code: Some(code),
+                fingerprint: None,
+            },
         }
     }
 
@@ -321,7 +337,7 @@ impl CommandError {
             TransportError::NotConnected => "not_connected",
             _ => "io",
         };
-        Self::new(kind, error)
+        Self::from_coded(kind, error)
     }
 
     fn from_key(error: KeyError) -> Self {
@@ -329,7 +345,7 @@ impl CommandError {
             KeyError::WrongPassphrase => "wrong_passphrase",
             _ => "io",
         };
-        Self::new(kind, error)
+        Self::from_coded(kind, error)
     }
 }
 
@@ -530,7 +546,8 @@ pub async fn terminal_write(
                 event = "terminal",
                 operation = "terminal_write",
                 channel = channel_id,
-                kind = ?error
+                kind = ?error,
+                code = %error.code()
             );
             CommandError::from_transport(error)
         })
@@ -554,7 +571,8 @@ pub async fn terminal_resize(
                 event = "terminal",
                 operation = "terminal_resize",
                 channel = channel_id,
-                kind = ?error
+                kind = ?error,
+                code = %error.code()
             );
             CommandError::from_transport(error)
         })
@@ -584,7 +602,8 @@ pub async fn disconnect(
                 event = "terminal",
                 operation = "disconnect",
                 connection = connection_id,
-                kind = ?error
+                kind = ?error,
+                code = %error.code()
             );
             CommandError::from_transport(error)
         });
@@ -606,7 +625,9 @@ mod tests {
 
     use tauri::ipc::{Channel, InvokeResponseBody};
     use tuki_adapters::session_repository::SqliteSessionRepository;
-    use tuki_core::port_errors::{HostKeyError, KeyError, SecretError, TransportError, TransferError};
+    use tuki_core::port_errors::{
+        HostKeyError, KeyError, SecretError, TransferError, TransportError,
+    };
     use tuki_core::ports::{ChannelId, ConnectionId, HostKeyFingerprint, PtySize};
 
     use super::*;

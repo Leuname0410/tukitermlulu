@@ -12,6 +12,7 @@ use tuki_adapters::session_repository::SqliteSessionRepository;
 use tuki_adapters::ssh_transport::RusshTransport;
 use tuki_adapters::tunnel_runner::RusshTunnelRunner;
 use tuki_application::tunnel_policy::ReconnectPolicy;
+use tuki_core::error_code::ErrorCoded;
 use tuki_core::port_errors::TunnelError;
 use tuki_core::ports::{
     HostKeyFingerprint, SecretString, SessionRepository, TunnelEvents, TunnelRepository,
@@ -64,7 +65,7 @@ async fn find_spec(
     let specs = repository
         .list_tunnels(None)
         .await
-        .map_err(|error| CommandError::new("io", error))?;
+        .map_err(|error| CommandError::from_coded("io", error))?;
     specs
         .into_iter()
         .find(|spec| spec.id == id)
@@ -89,8 +90,11 @@ fn finish_stop(
             );
         }
         Err(error) => {
-            warn!(event = "tunnel", operation = "stop", tunnel = id, ?error);
-            return Err(CommandError::new("io", error));
+            warn!(
+                event = "tunnel", operation = "stop", tunnel = id, ?error,
+                code = %error.code()
+            );
+            return Err(CommandError::from_coded("io", error));
         }
     }
     events.status(tunnel_id, TunnelStatus::Stopped);
@@ -124,7 +128,7 @@ async fn start_tunnel(
     let session = repository
         .get_session(spec.session)
         .await
-        .map_err(|error| CommandError::new("io", error))?
+        .map_err(|error| CommandError::from_coded("io", error))?
         .ok_or_else(|| CommandError::not_found("session not found"))?;
     let approved = approved_fingerprint
         .map(|raw| {
@@ -139,6 +143,7 @@ async fn start_tunnel(
                 operation = "start",
                 tunnel = id,
                 ?error,
+                code = %error.code(),
                 result = "invalid_fingerprint"
             );
             CommandError::invalid_input(error)
@@ -183,7 +188,7 @@ pub(crate) async fn tunnel_list(
         .repository
         .list_tunnels(None)
         .await
-        .map_err(|error| CommandError::new("io", error))?;
+        .map_err(|error| CommandError::from_coded("io", error))?;
     emitter.set_specs(specs);
     let snapshot = emitter.snapshot();
     info!(event = "tunnel", operation = "list", count = snapshot.len());
@@ -203,14 +208,14 @@ pub(crate) async fn tunnel_save(
             .repository
             .next_tunnel_id()
             .await
-            .map_err(|error| CommandError::new("io", error))?,
+            .map_err(|error| CommandError::from_coded("io", error))?,
     };
     let spec = to_spec(&input, id)?;
     state
         .repository
         .save_tunnel(&spec)
         .await
-        .map_err(|error| CommandError::new("io", error))?;
+        .map_err(|error| CommandError::from_coded("io", error))?;
     emitter.upsert_spec(spec.clone());
     let dto = to_dto(&spec, emitter.live(id));
     emitter.emit();
@@ -250,8 +255,11 @@ pub(crate) async fn tunnel_delete(
                 );
             }
             Err(error) => {
-                warn!(event = "tunnel", operation = "delete", tunnel = id, ?error);
-                return Err(CommandError::new("io", error));
+                warn!(
+                    event = "tunnel", operation = "delete", tunnel = id, ?error,
+                    code = %error.code()
+                );
+                return Err(CommandError::from_coded("io", error));
             }
         }
     }
@@ -259,7 +267,7 @@ pub(crate) async fn tunnel_delete(
         .repository
         .delete_tunnel(tunnel_id)
         .await
-        .map_err(|error| CommandError::new("io", error))?;
+        .map_err(|error| CommandError::from_coded("io", error))?;
     emitter.remove_spec(tunnel_id);
     emitter.emit();
     info!(
@@ -345,6 +353,7 @@ pub(crate) async fn auto_start_tunnels(
                 event = "tunnel",
                 operation = "auto_start",
                 ?error,
+                code = %error.code(),
                 result = "list_failed"
             );
             return;

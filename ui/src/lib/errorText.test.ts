@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { logUiError } from "./api";
 import { UI_MODULE, withCode } from "./errorText";
 
-vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: vi.fn(), invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: vi.fn() }));
 

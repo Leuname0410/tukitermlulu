@@ -2,11 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
+use tracing::warn;
 use tuki_application::copy_delete_session::{DeleteSession, DuplicateSession};
 use tuki_application::edit_session::{CreateSession, UpdateSession};
 use tuki_application::session_errors::{PasswordChange, SessionDraft};
 use tuki_core::auth::{AuthMethod, KeyRef};
 use tuki_core::error::DomainError;
+use tuki_core::error_code::ErrorCoded;
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::port_errors::RepositoryError;
 use tuki_core::ports::{SecretKey, SecretStore, SecretString, SessionRepository};
@@ -78,10 +80,12 @@ pub struct FolderDto {
 }
 
 fn from_domain(error: DomainError) -> CommandError {
+    warn!(event = "session", operation = "validate", result = ?error, code = %error.code());
     CommandError::from_session(error.into())
 }
 
 fn from_repository(error: RepositoryError) -> CommandError {
+    warn!(event = "session", operation = "repository", result = ?error, code = %error.code());
     CommandError::from_session(error.into())
 }
 

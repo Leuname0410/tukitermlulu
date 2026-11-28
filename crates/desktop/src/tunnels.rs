@@ -12,6 +12,7 @@ use tuki_application::establish_connection::{
 use tuki_application::tunnel_policy::{
     ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome,
 };
+use tuki_core::error_code::ErrorCoded;
 use tuki_core::port_errors::TunnelError;
 use tuki_core::ports::{
     ConnectionId, HostKeyFingerprint, HostKeyVerifier, KeyLoader, SecretStore, SecretString,
@@ -281,14 +282,16 @@ where
                     operation = "start",
                     session = session.id.get(),
                     result = "connection",
-                    ?error
+                    ?error,
+                    code = %error.code()
                 );
                 Err(StartOutcome::Failed(TunnelFailure::Connection))
             }
             Err(ConnectionFailure::Failed(failure, error)) => {
+                let code = error.as_ref().map(|error| error.code().value());
                 warn!(
                     event = "tunnel", operation = "start", session = session.id.get(),
-                    result = ?failure, ?error
+                    result = ?failure, ?error, ?code
                 );
                 Err(StartOutcome::Failed(failure))
             }
@@ -378,7 +381,8 @@ where
                     let failure = TunnelFailure::from(&error);
                     warn!(
                         event = "tunnel", operation = "start", tunnel = tunnel_id.get(),
-                        session = session_id.get(), result = ?failure, ?error
+                        session = session_id.get(), result = ?failure, ?error,
+                        code = %error.code()
                     );
                     let close = guard.tunnels.is_empty();
                     let old = if close {
@@ -454,7 +458,8 @@ where
                         event = "tunnel",
                         operation = "stop",
                         tunnel = id.get(),
-                        ?error
+                        ?error,
+                        code = %error.code()
                     );
                 }
                 guard.tunnels.remove(&id);
@@ -605,7 +610,8 @@ where
                                     event = "tunnel",
                                     operation = "reconnect",
                                     tunnel = spec.id.get(),
-                                    ?error
+                                    ?error,
+                                    code = %error.code()
                                 );
                                 TunnelStatus::Failed(TunnelFailure::from(&error))
                             }
@@ -648,14 +654,16 @@ where
                         session = session_id.get(),
                         attempt,
                         result = "retry",
-                        ?error
+                        ?error,
+                        code = %error.code()
                     );
                     attempt += 1;
                 }
                 Err(ConnectionFailure::Failed(failure, error)) => {
+                    let code = error.as_ref().map(|error| error.code().value());
                     warn!(
                         event = "tunnel", operation = "reconnect",
-                        session = session_id.get(), attempt, result = ?failure, ?error
+                        session = session_id.get(), attempt, result = ?failure, ?error, ?code
                     );
                     for spec in &specs {
                         self.ui.status(spec.id, TunnelStatus::Failed(failure));
@@ -705,7 +713,8 @@ where
                 event = "tunnel",
                 operation = "close",
                 session = session_id.get(),
-                ?error
+                ?error,
+                code = %error.code()
             ),
         }
     }

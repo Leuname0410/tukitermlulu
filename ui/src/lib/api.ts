@@ -71,6 +71,7 @@ export interface FolderInput {
 export interface CommandError {
   kind: string;
   message: string;
+  code?: number;
   fingerprint?: string;
 }
 
@@ -754,16 +755,22 @@ export function isCommandError(value: unknown): value is CommandError {
     candidate.fingerprint === undefined ||
     candidate.fingerprint === null ||
     typeof candidate.fingerprint === "string";
+  const code = candidate.code === undefined || typeof candidate.code === "number";
   return (
-    fingerprint && typeof candidate.kind === "string" && typeof candidate.message === "string"
+    fingerprint &&
+    code &&
+    typeof candidate.kind === "string" &&
+    typeof candidate.message === "string"
   );
 }
 
 /** Envía un error de la UI al log del backend sin bloquear ni lanzar. */
 export function logUiError(scope: string, error: unknown): void {
   let message: string;
+  let code: number | undefined;
   if (isCommandError(error)) {
     message = `${error.kind}: ${error.message}`;
+    code = error.code;
   } else if (error instanceof Error) {
     message = `${error.name}: ${error.message}`;
   } else {
@@ -772,7 +779,11 @@ export function logUiError(scope: string, error: unknown): void {
 
   // No hay dónde registrar un fallo del propio registro: ésta es la única
   // excepción permitida a la regla de loguear todo catch de la UI.
-  void invoke("log_ui_error", { scope, message }).catch(() => {});
+  void invoke("log_ui_error", {
+    scope,
+    message,
+    ...(code === undefined ? {} : { code }),
+  }).catch(() => {});
 
   const meta = import.meta as unknown as { env?: UnknownRecord };
   if (meta.env?.DEV === true) {
