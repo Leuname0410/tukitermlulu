@@ -504,6 +504,30 @@ async fn should_classify_probe_as_linux_when_uname_reports_linux() {
 }
 
 #[tokio::test]
+async fn should_exec_login_bash_when_open_pty_receives_a_command() {
+    let (transport, connected) = authenticated_host().await;
+    let (sink, state) = RecordingSink::new();
+    let channel = transport
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            Some("bash -l"),
+        )
+        .await
+        .unwrap();
+
+    transport
+        .write(channel, b"echo TUKI_IS_$(basename $0)_DONE\n")
+        .await
+        .unwrap();
+
+    let output = wait_for_output(&state, b"TUKI_IS_bash_DONE").await;
+    assert!(String::from_utf8_lossy(&output).contains("TUKI_IS_bash_DONE"));
+    assert!(transport.close(connected.id).await.is_ok());
+}
+
+#[tokio::test]
 async fn should_cap_output_at_64_kib_when_exec_writes_more() {
     let (transport, connected) = authenticated_host().await;
     let output = transport

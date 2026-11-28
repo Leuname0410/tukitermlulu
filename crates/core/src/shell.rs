@@ -78,3 +78,62 @@ pub fn integration_line(shell: ShellKind) -> Option<String> {
     };
     Some(line.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(stdout: &str, stderr: &str, status: u32) -> ExecOutput {
+        ExecOutput {
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+            status: Some(status),
+        }
+    }
+
+    #[test]
+    fn should_use_a_probe_without_shell_specific_or_else_operators() {
+        assert!(PROBE_COMMAND.contains("$env:OS"));
+        assert!(PROBE_COMMAND.contains("uname -s"));
+        assert!(!PROBE_COMMAND.contains("||"));
+    }
+
+    #[test]
+    fn should_classify_linux_when_probe_runs_in_sh() {
+        let probe = output("%OS% :OS\nLinux\n", "", 0);
+
+        assert_eq!(classify_os(&probe), ServerOs::Linux);
+    }
+
+    #[test]
+    fn should_classify_windows_when_probe_runs_in_cmd() {
+        let probe = output("Windows_NT $env:OS;uname -s\n", "", 0);
+
+        assert_eq!(classify_os(&probe), ServerOs::Windows);
+    }
+
+    #[test]
+    fn should_classify_windows_when_probe_runs_in_powershell() {
+        let probe = output(
+            "%OS%\nWindows_NT\n",
+            "uname : no se reconoce como cmdlet\n",
+            1,
+        );
+
+        assert_eq!(classify_os(&probe), ServerOs::Windows);
+    }
+
+    #[test]
+    fn should_classify_macos_when_uname_reports_darwin() {
+        let probe = output("%OS% :OS\nDarwin\n", "", 0);
+
+        assert_eq!(classify_os(&probe), ServerOs::MacOs);
+    }
+
+    #[test]
+    fn should_classify_unknown_when_probe_has_no_recognizable_os() {
+        let probe = output("%OS% :OS\n", "uname: not found\n", 127);
+
+        assert_eq!(classify_os(&probe), ServerOs::Unknown);
+    }
+}

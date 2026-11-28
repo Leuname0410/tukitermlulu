@@ -125,7 +125,7 @@ async fn integrated(
             connection.id,
             PtySize::new(24, 80).unwrap(),
             Box::new(sink.clone()),
-            None,
+            choice.map(|(_, command)| command),
         )
         .await
         .unwrap();
@@ -149,6 +149,12 @@ async fn should_track_cd_and_hide_injection_when_os_selects_bash() {
         *s.cwd.lock().unwrap() == Some(tmp.clone())
     })
     .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    transport
+        .write(channel, b"echo TUKI_IS_$(basename $0)_DONE\n")
+        .await
+        .unwrap();
+    wait_for(&state, "shell bash", |s| s.contains("TUKI_IS_bash_DONE")).await;
 
     transport.write(channel, b"history\n").await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
