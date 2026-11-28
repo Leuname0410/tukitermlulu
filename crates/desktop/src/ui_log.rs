@@ -59,4 +59,55 @@ mod tests {
         let message = "🙂".repeat(5000);
         assert_eq!(sanitize_message(&message), "🙂".repeat(1024));
     }
+
+    #[test]
+    fn should_replace_control_characters_when_sanitizing_message() {
+        let message = "a\nwarn fake\tb\r";
+        let sanitized = sanitize_message(message);
+        assert_eq!(sanitized, "a warn fake b ");
+        assert!(!sanitized.chars().any(char::is_control));
+    }
+
+    #[test]
+    fn should_log_warn_when_logging_ui_error() {
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::prelude::*;
+
+        #[derive(Clone, Default)]
+        struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+        struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+        impl Write for MemoryGuard {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for MemoryWriter {
+            type Writer = MemoryGuard;
+            fn make_writer(&'a self) -> Self::Writer {
+                MemoryGuard(Arc::clone(&self.0))
+            }
+        }
+
+        let writer = MemoryWriter::default();
+        let buffer = Arc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            super::log_ui_error("tabs.connect".to_owned(), "boom".to_owned());
+        });
+        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        assert!(line.contains("ui_error"), "{line}");
+        assert!(line.contains("operation"), "{line}");
+    }
 }

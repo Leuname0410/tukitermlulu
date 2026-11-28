@@ -10,6 +10,7 @@ use tauri::AppHandle;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tokio::sync::Notify;
+use tracing::{debug, info, warn};
 use tuki_adapters::cwd_tracker::Osc7Tracker;
 use tuki_adapters::echo_filter::EchoFilter;
 use tuki_adapters::key_loader::RusshKeyLoader;
@@ -155,6 +156,7 @@ pub struct ChannelSink {
     cwd: Channel<CwdChanged>,
     filter: Arc<Mutex<EchoFilter>>,
     clock: QuietClock,
+    output_send_failed: bool,
 }
 
 impl ChannelSink {
@@ -174,6 +176,7 @@ impl ChannelSink {
             cwd,
             filter,
             clock,
+            output_send_failed: false,
         }
     }
 }
@@ -189,11 +192,23 @@ impl PtySink for ChannelSink {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let visible = filter.push(bytes);
             if !visible.is_empty() {
-                let _ = self
+                let result = self
                     .output
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .send(InvokeResponseBody::Raw(visible));
+                if let Err(error) = result {
+                    if !self.output_send_failed {
+                        warn!(
+                            event = "terminal",
+                            operation = "send_output",
+                            kind = ?error
+                        );
+                        self.output_send_failed = true;
+                    }
+                } else {
+                    self.output_send_failed = false;
+                }
             }
         }
         if let Some(path) = self
@@ -201,15 +216,27 @@ impl PtySink for ChannelSink {
             .feed(bytes)
             .filter(|path| self.last_cwd.as_ref() != Some(path))
         {
-            let _ = self.cwd.send(CwdChanged {
+            if let Err(error) = self.cwd.send(CwdChanged {
                 path: path.as_str().to_owned(),
-            });
+            }) {
+                debug!(
+                    event = "terminal",
+                    operation = "send_cwd",
+                    kind = ?error
+                );
+            }
             self.last_cwd = Some(path);
         }
     }
 
     fn closed(&mut self, exit_status: Option<u32>) {
-        let _ = self.closed.send(TerminalClosed { exit_status });
+        if let Err(error) = self.closed.send(TerminalClosed { exit_status }) {
+            debug!(
+                event = "terminal",
+                operation = "send_closed",
+                kind = ?error
+            );
+        }
     }
 }
 
@@ -440,10 +467,19 @@ pub async fn connect(
                 task_filter,
                 HookTiming::default(),
                 |pending| {
-                    let _ = task_output
+                    if let Err(error) = task_output
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .send(InvokeResponseBody::Raw(pending));
+                        .send(InvokeResponseBody::Raw(pending))
+                    {
+                        warn!(
+                            event = "terminal",
+                            operation = "flush_hook_output",
+                            connection = connection_id,
+                            channel = channel_id,
+                            kind = ?error
+                        );
+                    }
                 },
             )
             .await;
@@ -468,7 +504,17 @@ pub async fn terminal_write(
         .headers()
         .get("x-channel-id")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
+        .and_then(|value| match value.parse::<u64>() {
+            Ok(parsed) => Some(parsed),
+            Err(error) => {
+                warn!(
+                    event = "terminal",
+                    operation = "terminal_write",
+                    kind = ?error
+                );
+                None
+            }
+        })
         .ok_or_else(|| CommandError::invalid_input("missing or invalid x-channel-id"))?;
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err(CommandError::invalid_input(
@@ -479,7 +525,15 @@ pub async fn terminal_write(
         .transport
         .write(ChannelId::new(channel_id), bytes)
         .await
-        .map_err(CommandError::from_transport)
+        .map_err(|error| {
+            warn!(
+                event = "terminal",
+                operation = "terminal_write",
+                channel = channel_id,
+                kind = ?error
+            );
+            CommandError::from_transport(error)
+        })
 }
 
 /// Ajusta el tamaño de un PTY existente.
@@ -495,7 +549,15 @@ pub async fn terminal_resize(
         .transport
         .resize(ChannelId::new(channel_id), size)
         .await
-        .map_err(CommandError::from_transport)
+        .map_err(|error| {
+            warn!(
+                event = "terminal",
+                operation = "terminal_resize",
+                channel = channel_id,
+                kind = ?error
+            );
+            CommandError::from_transport(error)
+        })
 }
 
 /// Cierra una conexión, sus PTY asociados y cancela sus transferencias.
@@ -513,11 +575,28 @@ pub async fn disconnect(
         transfers.cancel_connection(ConnectionId::new(connection_id));
         emit_transfers(&app, &transfers);
     }
-    state
+    let result = state
         .transport
         .close(ConnectionId::new(connection_id))
         .await
-        .map_err(CommandError::from_transport)
+        .map_err(|error| {
+            warn!(
+                event = "terminal",
+                operation = "disconnect",
+                connection = connection_id,
+                kind = ?error
+            );
+            CommandError::from_transport(error)
+        });
+    if result.is_ok() {
+        info!(
+            event = "terminal",
+            operation = "disconnect",
+            connection = connection_id,
+            result = "ok"
+        );
+    }
+    result
 }
 
 #[cfg(test)]
@@ -919,5 +998,61 @@ mod tests {
         assert!(!debug.contains("pw-secret"));
         assert!(!debug.contains("pass-secret"));
         assert!(debug.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn should_log_debug_when_cwd_send_fails() {
+        use std::io::{self, Write};
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::prelude::*;
+
+        #[derive(Clone, Default)]
+        struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+        struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+        impl Write for MemoryGuard {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for MemoryWriter {
+            type Writer = MemoryGuard;
+            fn make_writer(&'a self) -> Self::Writer {
+                MemoryGuard(Arc::clone(&self.0))
+            }
+        }
+
+        let output: Arc<Mutex<Channel<InvokeResponseBody>>> =
+            Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
+        let closed = Channel::new(|_| Ok(()));
+        let cwd = Channel::new(|_| Err(tauri::Error::AssetNotFound("cwd".into())));
+        let mut sink = ChannelSink::new(
+            output,
+            closed,
+            cwd,
+            Arc::new(Mutex::new(EchoFilter::new())),
+            QuietClock::new(Instant::now()),
+        );
+        let writer = MemoryWriter::default();
+        let buffer = Arc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false)
+                .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            sink.data(b"\x1b]7;file:///tmp\x07");
+        });
+        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        assert!(
+            line.contains("send_cwd") || line.contains("operation"),
+            "{line}"
+        );
     }
 }

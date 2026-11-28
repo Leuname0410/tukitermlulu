@@ -341,4 +341,51 @@ mod tests {
             "20231114-221320"
         );
     }
+
+    #[test]
+    fn should_log_error_when_reading_log_file_fails() {
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::prelude::*;
+
+        #[derive(Clone, Default)]
+        struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+        struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+        impl Write for MemoryGuard {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for MemoryWriter {
+            type Writer = MemoryGuard;
+            fn make_writer(&'a self) -> Self::Writer {
+                MemoryGuard(Arc::clone(&self.0))
+            }
+        }
+
+        let dir = temp_dir("log-read-fail");
+        std::fs::write(dir.join("tukitermlulu.log"), [0xff, 0xfe, 0xfd]).unwrap();
+        let writer = MemoryWriter::default();
+        let buffer = Arc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            let result = build_report("1", "os", "arch", &dir, 2000);
+            assert!(result.is_err());
+        });
+        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        assert!(line.contains("ERROR"), "{line}");
+        assert!(line.contains("operation"), "{line}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

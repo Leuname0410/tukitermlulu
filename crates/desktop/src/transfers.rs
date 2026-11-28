@@ -605,4 +605,67 @@ mod tests {
             handle.abort();
         });
     }
+
+    #[test]
+    fn should_log_warn_when_transfer_fails() {
+        use std::io::{self, Write};
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::prelude::*;
+
+        #[derive(Clone, Default)]
+        struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+        struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+        impl Write for MemoryGuard {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for MemoryWriter {
+            type Writer = MemoryGuard;
+            fn make_writer(&'a self) -> Self::Writer {
+                MemoryGuard(Arc::clone(&self.0))
+            }
+        }
+
+        let queue = Arc::new(Mutex::new(TransferQueue::default()));
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let events = RecordingEvents::default();
+        let id = queue
+            .lock()
+            .unwrap()
+            .enqueue(ConnectionId::new(2), download("fail.txt"));
+        let mut fs = MockFileTransfer::new();
+        fs.expect_upload().never();
+        fs.expect_download()
+            .times(1)
+            .returning(|_, _, _, _, _| Box::pin(async { Err(TransferError::Remote) }));
+        let writer = MemoryWriter::default();
+        let buffer = Arc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            block_on(async {
+                let handle = tokio::spawn(transfer_worker(
+                    Arc::clone(&queue),
+                    Arc::clone(&wake),
+                    fs,
+                    Arc::new(events.clone()),
+                ));
+                wait_for_state(&events, id.get(), "failed").await;
+                handle.abort();
+            });
+        });
+        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        assert!(line.contains("WARN"), "{line}");
+        assert!(line.contains("operation"), "{line}");
+    }
 }

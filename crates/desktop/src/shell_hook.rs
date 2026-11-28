@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tracing::warn;
 use tuki_adapters::echo_filter::EchoFilter;
 use tuki_application::shell_integration::{PROBE_COMMAND, classify, integration_line};
 use tuki_core::ports::{ChannelId, ConnectionId, SshTransport};
@@ -75,8 +76,18 @@ pub(crate) async fn integrate<T: SshTransport>(
     timing: HookTiming,
     flush: impl FnOnce(Vec<u8>),
 ) {
-    let Ok(output) = transport.exec(connection, PROBE_COMMAND).await else {
-        return;
+    let output = match transport.exec(connection, PROBE_COMMAND).await {
+        Ok(output) => output,
+        Err(error) => {
+            warn!(
+                event = "shell_hook",
+                operation = "probe",
+                connection = connection.get(),
+                channel = channel.get(),
+                kind = ?error
+            );
+            return;
+        }
     };
     let Some(line) = integration_line(classify(&output)) else {
         return;
@@ -94,7 +105,15 @@ pub(crate) async fn integrate<T: SshTransport>(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .activate();
-    let _ = transport.write(channel, line.as_bytes()).await;
+    if let Err(error) = transport.write(channel, line.as_bytes()).await {
+        warn!(
+            event = "shell_hook",
+            operation = "inject",
+            connection = connection.get(),
+            channel = channel.get(),
+            kind = ?error
+        );
+    }
     tokio::time::sleep(timing.expire).await;
     let mut guard = filter
         .lock()
@@ -133,5 +152,70 @@ mod tests {
             max
         ));
         assert!(QuietClock::timed_out(start + max, start, max));
+    }
+
+    #[test]
+    fn should_log_warn_when_probe_fails() {
+        use std::io::{self, Write};
+        use std::sync::{Arc as StdArc, Mutex as StdMutex};
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::prelude::*;
+        use tuki_core::port_errors::TransportError;
+        use tuki_core::ports::{ChannelId, ConnectionId, MockSshTransport};
+
+        #[derive(Clone, Default)]
+        struct MemoryWriter(StdArc<StdMutex<Vec<u8>>>);
+        struct MemoryGuard(StdArc<StdMutex<Vec<u8>>>);
+        impl Write for MemoryGuard {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for MemoryWriter {
+            type Writer = MemoryGuard;
+            fn make_writer(&'a self) -> Self::Writer {
+                MemoryGuard(StdArc::clone(&self.0))
+            }
+        }
+
+        let mut transport = MockSshTransport::new();
+        transport
+            .expect_exec()
+            .returning(|_, _| Box::pin(async { Err(TransportError::NotConnected) }));
+        let writer = MemoryWriter::default();
+        let buffer = StdArc::clone(&writer.0);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(integrate(
+                StdArc::new(transport),
+                ConnectionId::new(1),
+                ChannelId::new(2),
+                QuietClock::new(Instant::now()),
+                StdArc::new(StdMutex::new(EchoFilter::new())),
+                HookTiming {
+                    quiet: Duration::ZERO,
+                    max_wait: Duration::ZERO,
+                    expire: Duration::ZERO,
+                },
+                |_| {},
+            ));
+        });
+        let line = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        assert!(line.contains("WARN"), "{line}");
+        assert!(line.contains("operation"), "{line}");
     }
 }
