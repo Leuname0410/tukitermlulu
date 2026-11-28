@@ -5,17 +5,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use russh::client::{AuthResult, Config, Handle, Msg};
+use russh::client::{AuthResult, ChannelOpenHandle, Config, Handle, Msg, Session};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
-use russh::{Channel, ChannelMsg, ChannelWriteHalf};
+use russh::{Channel, ChannelMsg, ChannelOpenFailure, ChannelWriteHalf};
 use russh::{Disconnect, Error as RusshError};
-use tokio::sync::Mutex;
+use tokio::io::copy_bidirectional;
+use tokio::net::TcpStream;
+use tokio::sync::{Mutex, watch};
 use tuki_core::host::Host;
-use tuki_core::port_errors::TransportError;
+use tuki_core::port_errors::{TransportError, TunnelError};
 use tuki_core::ports::{
     ChannelId, Connected, ConnectionId, Credential, ExecOutput, HostKeyFingerprint, PrivateKey,
-    PtySink, PtySize, SshTransport,
+    PtySink, PtySize, SshTransport, TunnelEvents,
 };
+use tuki_core::tunnel::TunnelId;
+
+use crate::tunnel_runner::Stats;
 
 /// Tope de bytes retenidos por cada flujo de un `exec`; el resto se descarta.
 const EXEC_OUTPUT_LIMIT: usize = 64 * 1024;
@@ -43,8 +48,72 @@ fn append_capped(buffer: &mut Vec<u8>, data: &[u8]) {
     buffer.extend_from_slice(&data[..data.len().min(available)]);
 }
 
+#[derive(Clone)]
+pub struct ForwardEntry {
+    pub(crate) target_host: String,
+    pub(crate) target_port: u16,
+    pub(crate) tunnel: TunnelId,
+    pub(crate) events: Arc<dyn TunnelEvents>,
+    pub(crate) stats: Arc<Mutex<Stats>>,
+    pub(crate) cancel: watch::Receiver<bool>,
+}
+
+/// Registro de binds remotos: solo los canales dados de alta aquí son aceptados.
+#[derive(Default)]
+pub struct ForwardRegistry {
+    entries: HashMap<(String, u16), ForwardEntry>,
+}
+
+impl ForwardRegistry {
+    pub(crate) fn register(&mut self, address: &str, port: u16, entry: ForwardEntry) {
+        self.entries.insert((address.to_owned(), port), entry);
+    }
+
+    /// Busca `(dirección, puerto)`; `None` significa que el canal debe rechazarse.
+    pub fn resolve(&self, address: &str, port: u32) -> Option<ForwardEntry> {
+        let port = u16::try_from(port).ok()?;
+        self.entries.get(&(address.to_owned(), port)).cloned()
+    }
+
+    pub(crate) fn unregister(&mut self, address: &str, port: u16) {
+        self.entries.remove(&(address.to_owned(), port));
+    }
+
+    /// Actualiza el puerto del bind cuando el servidor asignó uno (`port == 0`).
+    pub(crate) fn rekey(&mut self, address: &str, from: u16, to: u16) {
+        if let Some(entry) = self.entries.remove(&(address.to_owned(), from)) {
+            self.entries.insert((address.to_owned(), to), entry);
+        }
+    }
+}
+
+/// Copia un `forwarded-tcpip` al destino local; al soltarlo se cierra el canal.
+async fn forward_connection(entry: ForwardEntry, mut channel: russh::ChannelStream<Msg>) {
+    let work = async {
+        let mut local = TcpStream::connect((entry.target_host.as_str(), entry.target_port)).await?;
+        copy_bidirectional(&mut local, &mut channel).await
+    };
+    let mut cancel = entry.cancel.clone();
+    tokio::select! {
+        _ = cancel.changed() => {}
+        result = work => match result {
+            Ok((output, input)) => {
+                crate::tunnel_runner::report(
+                    &entry.stats, &entry.events, entry.tunnel, input, output,
+                ).await;
+                tracing::info!(event = "tunnel", operation = "forwarded", tunnel = entry.tunnel.get(), result = "ok");
+            }
+            Err(error) => tracing::warn!(
+                event = "tunnel", operation = "forwarded", tunnel = entry.tunnel.get(),
+                result = ?error.kind()
+            ),
+        },
+    }
+}
+
 struct FingerprintHandler {
     fingerprint: Arc<Mutex<Option<String>>>,
+    forwards: Arc<Mutex<ForwardRegistry>>,
 }
 
 impl russh::client::Handler for FingerprintHandler {
@@ -61,12 +130,46 @@ impl russh::client::Handler for FingerprintHandler {
         *self.fingerprint.lock().await = Some(observed);
         Ok(true)
     }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let entry = self
+            .forwards
+            .lock()
+            .await
+            .resolve(connected_address, connected_port);
+        let Some(entry) = entry else {
+            tracing::warn!(
+                event = "tunnel",
+                operation = "forwarded",
+                result = "unregistered",
+                port = connected_port
+            );
+            reply
+                .reject(ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(forward_connection(entry, channel.into_stream()));
+        Ok(())
+    }
 }
 
-/// Conexión viva junto al usuario del `Host` original.
+/// Conexión viva junto al usuario del `Host` original y su registro de reenvíos.
 struct StoredConnection {
     handle: Handle<FingerprintHandler>,
     username: String,
+    forwards: Arc<Mutex<ForwardRegistry>>,
 }
 
 /// Conexión compartida: cada operación bloquea solo su propio handle, nunca el mapa.
@@ -123,6 +226,23 @@ impl RusshTransport {
         }
     }
 
+    async fn connection_for(
+        &self,
+        conn: ConnectionId,
+        operation: &str,
+    ) -> Option<SharedConnection> {
+        let connection = self.inner.connections.lock().await.get(&conn).cloned();
+        if connection.is_none() {
+            tracing::warn!(
+                event = "tunnel",
+                operation,
+                connection = conn.get(),
+                result = "NotConnected"
+            );
+        }
+        connection
+    }
+
     /// Abre un canal `direct-tcpip` sobre una conexión ya autenticada.
     pub(crate) async fn open_direct_tcpip(
         &self,
@@ -156,6 +276,78 @@ impl RusshTransport {
                 TransportError::Io
             })?;
         Ok(channel.into_stream())
+    }
+
+    /// Registra el bind y pide al servidor que escuche para un reenvío remoto.
+    pub(crate) async fn tcpip_forward(
+        &self,
+        conn: ConnectionId,
+        bind: &str,
+        port: u16,
+        entry: ForwardEntry,
+    ) -> Result<u16, TunnelError> {
+        let tunnel = entry.tunnel.get();
+        let Some(connection) = self.connection_for(conn, "tcpip_forward").await else {
+            return Err(TunnelError::NotFound);
+        };
+        let stored = connection.lock().await;
+        stored.forwards.lock().await.register(bind, port, entry);
+        match stored.handle.tcpip_forward(bind, u32::from(port)).await {
+            Ok(assigned) => {
+                // `russh` devuelve 0 cuando el servidor respeta el puerto pedido.
+                let Ok(assigned) = u16::try_from(assigned) else {
+                    tracing::warn!(
+                        event = "tunnel",
+                        operation = "tcpip_forward",
+                        tunnel,
+                        result = "invalid_port"
+                    );
+                    stored.forwards.lock().await.unregister(bind, port);
+                    return Err(TunnelError::Rejected);
+                };
+                let bound = if assigned == 0 { port } else { assigned };
+                stored.forwards.lock().await.rekey(bind, port, bound);
+                tracing::info!(
+                    event = "tunnel",
+                    operation = "tcpip_forward",
+                    tunnel,
+                    port = bound,
+                    result = "ok"
+                );
+                Ok(bound)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "tunnel", operation = "tcpip_forward", tunnel, result = ?error
+                );
+                stored.forwards.lock().await.unregister(bind, port);
+                Err(TunnelError::Rejected)
+            }
+        }
+    }
+
+    /// Cancela el reenvío remoto y retira su entrada del registro compartido.
+    pub(crate) async fn cancel_tcpip_forward(&self, conn: ConnectionId, bind: &str, port: u16) {
+        let Some(connection) = self.connection_for(conn, "cancel_tcpip_forward").await else {
+            return;
+        };
+        let stored = connection.lock().await;
+        let result = stored
+            .handle
+            .cancel_tcpip_forward(bind, u32::from(port))
+            .await;
+        if let Err(error) = &result {
+            tracing::warn!(
+                event = "tunnel", operation = "cancel_tcpip_forward", port, result = ?error
+            );
+        }
+        stored.forwards.lock().await.unregister(bind, port);
+        tracing::info!(
+            event = "tunnel",
+            operation = "cancel_tcpip_forward",
+            port,
+            result = result_label(&result)
+        );
     }
 
     /// Abre un canal para un subsistema SSH, reteniendo el handle solo durante la apertura.
@@ -195,8 +387,10 @@ impl SshTransport for RusshTransport {
         let started = Instant::now();
         let result: Result<Connected, TransportError> = async {
             let observed = Arc::new(Mutex::new(None));
+            let forwards = Arc::new(Mutex::new(ForwardRegistry::default()));
             let handler = FingerprintHandler {
                 fingerprint: Arc::clone(&observed),
+                forwards: Arc::clone(&forwards),
             };
             let address = (host.hostname.as_str(), host.port.get());
             let handle = tokio::time::timeout(
@@ -216,6 +410,7 @@ impl SshTransport for RusshTransport {
             let stored = StoredConnection {
                 handle,
                 username: host.username.as_str().to_owned(),
+                forwards,
             };
             self.inner
                 .connections

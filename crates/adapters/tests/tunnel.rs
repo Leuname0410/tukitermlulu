@@ -264,7 +264,10 @@ async fn should_echo_and_report_stats_when_starting_a_remote_tunnel() {
         .await
         .unwrap();
 
-    let output = transport.exec(conn, &nc_command(remote_port)).await.unwrap();
+    let output = transport
+        .exec(conn, &nc_command(remote_port))
+        .await
+        .unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ping");
 
     runner.stop(id).await.unwrap();
@@ -274,7 +277,10 @@ async fn should_echo_and_report_stats_when_starting_a_remote_tunnel() {
     let stats = stats_of(&records, id);
     assert!(stats.bytes_in > 0 && stats.connections > 0);
 
-    let after = transport.exec(conn, &nc_command(remote_port)).await.unwrap();
+    let after = transport
+        .exec(conn, &nc_command(remote_port))
+        .await
+        .unwrap();
     assert!(after.status != Some(0) || after.stdout.is_empty());
 }
 
@@ -283,7 +289,13 @@ async fn should_assign_and_echo_when_remote_port_is_zero() {
     let id = TunnelId::new(12);
     let echo_port = echo_server().await;
     let (transport, conn) = authenticated().await;
-    let before = listening_ports(&transport.exec(conn, "cat /proc/net/tcp").await.unwrap().stdout);
+    let before = listening_ports(
+        &transport
+            .exec(conn, "cat /proc/net/tcp")
+            .await
+            .unwrap()
+            .stdout,
+    );
     let fake = Fake::default();
     let runner = RusshTunnelRunner::new(transport.clone());
     let mut spec = remote(id.get(), 1, echo_port);
@@ -292,12 +304,23 @@ async fn should_assign_and_echo_when_remote_port_is_zero() {
     } else {
         panic!("la especificación debe ser remota");
     }
-    runner.start(conn, &spec, Arc::new(fake.clone())).await.unwrap();
+    runner
+        .start(conn, &spec, Arc::new(fake.clone()))
+        .await
+        .unwrap();
 
-    let after = listening_ports(&transport.exec(conn, "cat /proc/net/tcp").await.unwrap().stdout);
+    let after = listening_ports(
+        &transport
+            .exec(conn, "cat /proc/net/tcp")
+            .await
+            .unwrap()
+            .stdout,
+    );
     let mut assigned: Vec<u16> = after.difference(&before).copied().collect();
     assigned.sort_unstable();
-    let port = *assigned.first().expect("el servidor debió asignar un puerto");
+    let port = *assigned
+        .first()
+        .expect("el servidor debió asignar un puerto");
     let output = transport.exec(conn, &nc_command(port)).await.unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ping");
 

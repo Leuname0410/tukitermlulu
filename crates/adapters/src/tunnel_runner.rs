@@ -17,7 +17,7 @@ use tuki_core::tunnel::{
     TunnelFailure, TunnelId, TunnelKind, TunnelSpec, TunnelStats, TunnelStatus,
 };
 
-use crate::ssh_transport::RusshTransport;
+use crate::ssh_transport::{ForwardEntry, RusshTransport};
 
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -34,7 +34,7 @@ fn accept_outcome(consecutive: u32, accepted: bool) -> (u32, bool) {
 }
 
 #[derive(Default)]
-struct Stats {
+pub(crate) struct Stats {
     bytes_in: u64,
     bytes_out: u64,
     connections: u32,
@@ -49,10 +49,11 @@ struct Target {
 
 struct Running {
     conn: ConnectionId,
+    remote: Option<(String, u16)>,
     events: Arc<dyn TunnelEvents>,
     stats: Arc<Mutex<Stats>>,
     cancel: watch::Sender<bool>,
-    task: JoinHandle<()>,
+    task: Option<JoinHandle<()>>,
 }
 
 /// Runner de túneles que reutiliza los canales de la conexión SSH compartida.
@@ -87,7 +88,7 @@ async fn emit(stats: &Arc<Mutex<Stats>>, events: &Arc<dyn TunnelEvents>, id: Tun
 }
 
 /// Acumula una conexión cerrada; notifica de inmediato o agrupa dentro del segundo.
-async fn report(
+pub(crate) async fn report(
     stats: &Arc<Mutex<Stats>>,
     events: &Arc<dyn TunnelEvents>,
     id: TunnelId,
@@ -192,6 +193,49 @@ impl TunnelRunner for RusshTunnelRunner {
                 result = "already_running"
             );
             return Err(TunnelError::Bind);
+        }
+        if let TunnelKind::Remote {
+            remote_bind,
+            remote_port,
+            target_host,
+            target_port,
+        } = &spec.kind
+        {
+            let (cancel, receiver) = watch::channel(false);
+            let stats = Arc::new(Mutex::new(Stats::default()));
+            let entry = ForwardEntry {
+                target_host: target_host.as_str().to_owned(),
+                target_port: target_port.get(),
+                tunnel: spec.id,
+                events: Arc::clone(&events),
+                stats: Arc::clone(&stats),
+                cancel: receiver,
+            };
+            let port = self
+                .transport
+                .tcpip_forward(conn, remote_bind.as_str(), remote_port.get(), entry)
+                .await?;
+            events.status(spec.id, TunnelStatus::Active);
+            tracing::info!(
+                event = "tunnel",
+                operation = "start",
+                tunnel = spec.id.get(),
+                kind = "remote",
+                port,
+                result = "ok"
+            );
+            running.insert(
+                spec.id,
+                Running {
+                    conn,
+                    remote: Some((remote_bind.as_str().to_owned(), port)),
+                    events,
+                    stats,
+                    cancel,
+                    task: None,
+                },
+            );
+            return Ok(());
         }
         let TunnelKind::Local {
             bind,
@@ -299,10 +343,11 @@ impl TunnelRunner for RusshTunnelRunner {
             spec.id,
             Running {
                 conn,
+                remote: None,
                 events,
                 stats,
                 cancel,
-                task,
+                task: Some(task),
             },
         );
         Ok(())
@@ -321,8 +366,15 @@ impl TunnelRunner for RusshTunnelRunner {
                 TunnelError::NotFound
             })?
         };
+        if let Some((bind, port)) = &running.remote {
+            self.transport
+                .cancel_tcpip_forward(running.conn, bind, *port)
+                .await;
+        }
         running.cancel.send_replace(true);
-        if let Err(error) = running.task.await {
+        if let Some(task) = running.task
+            && let Err(error) = task.await
+        {
             tracing::warn!(
                 event = "tunnel", operation = "stop", tunnel = id.get(), result = ?error
             );
