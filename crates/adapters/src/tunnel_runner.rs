@@ -488,6 +488,12 @@ impl TunnelRunner for RusshTunnelRunner {
                 );
             }
         }
+        tracing::info!(
+            event = "tunnel",
+            operation = "stop_connection",
+            connection = conn.get(),
+            result = "ok"
+        );
     }
 }
 

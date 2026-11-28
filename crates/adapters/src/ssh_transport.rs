@@ -33,12 +33,33 @@ fn result_label<T, E: std::fmt::Debug>(result: &Result<T, E>) -> String {
     }
 }
 
+/// Variante segura de un error `russh`: nunca incluye payload con datos del usuario.
+fn russh_kind(error: &RusshError) -> &'static str {
+    match error {
+        RusshError::IO(_) => "io",
+        RusshError::Keys(_) | RusshError::SshKey(_) => "key",
+        RusshError::ChannelOpenFailure(_) => "channel_open_failure",
+        RusshError::Elapsed(_) | RusshError::ConnectionTimeout | RusshError::KeepaliveTimeout => {
+            "timeout"
+        }
+        RusshError::Disconnect
+        | RusshError::HUP
+        | RusshError::RecvError
+        | RusshError::SendError => "closed",
+        RusshError::RequestDenied
+        | RusshError::NotAuthenticated
+        | RusshError::UnsupportedAuthMethod => "auth",
+        _ => "protocol",
+    }
+}
+
 /// Registra un fallo al abrir el PTY y devuelve el error del dominio.
-fn open_pty_failure(conn: ConnectionId) -> TransportError {
+fn open_pty_failure(conn: ConnectionId, kind: &'static str) -> TransportError {
     tracing::warn!(
         event = "open_pty",
+        operation = "open_pty",
         connection = conn.get(),
-        result = "OpenPty"
+        kind
     );
     TransportError::OpenPty
 }
@@ -71,7 +92,14 @@ impl ForwardRegistry {
 
     /// Busca `(dirección, puerto)`; `None` significa que el canal debe rechazarse.
     pub fn resolve(&self, address: &str, port: u32) -> Option<ForwardEntry> {
-        let port = u16::try_from(port).ok()?;
+        let Ok(port) = u16::try_from(port) else {
+            tracing::debug!(
+                event = "tunnel",
+                operation = "resolve_forward",
+                result = "invalid_port"
+            );
+            return None;
+        };
         self.entries.get(&(address.to_owned(), port)).cloned()
     }
 
@@ -271,7 +299,7 @@ impl RusshTransport {
                     event = "tunnel",
                     operation = "open_direct",
                     connection = conn.get(),
-                    result = ?error
+                    kind = russh_kind(&error)
                 );
                 TransportError::Io
             })?;
@@ -318,7 +346,10 @@ impl RusshTransport {
             }
             Err(error) => {
                 tracing::warn!(
-                    event = "tunnel", operation = "tcpip_forward", tunnel, result = ?error
+                    event = "tunnel",
+                    operation = "tcpip_forward",
+                    tunnel,
+                    kind = russh_kind(&error)
                 );
                 stored.forwards.lock().await.unregister(bind, port);
                 Err(TunnelError::Rejected)
@@ -338,7 +369,10 @@ impl RusshTransport {
             .await;
         if let Err(error) = &result {
             tracing::warn!(
-                event = "tunnel", operation = "cancel_tcpip_forward", port, result = ?error
+                event = "tunnel",
+                operation = "cancel_tcpip_forward",
+                port,
+                kind = russh_kind(error)
             );
         }
         stored.forwards.lock().await.unregister(bind, port);
@@ -346,7 +380,7 @@ impl RusshTransport {
             event = "tunnel",
             operation = "cancel_tcpip_forward",
             port,
-            result = result_label(&result)
+            result = if result.is_ok() { "ok" } else { "failed" }
         );
     }
 
@@ -366,12 +400,34 @@ impl RusshTransport {
                 .handle
                 .channel_open_session()
                 .await
-                .map_err(|_| TransportError::Io)?
+                .map_err(|error| {
+                    tracing::warn!(
+                        event = "ssh",
+                        operation = "open_subsystem",
+                        connection = conn.get(),
+                        kind = russh_kind(&error)
+                    );
+                    TransportError::Io
+                })?
         };
         channel
             .request_subsystem(false, name)
             .await
-            .map_err(|_| TransportError::Io)?;
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "ssh",
+                    operation = "open_subsystem",
+                    connection = conn.get(),
+                    kind = russh_kind(&error)
+                );
+                TransportError::Io
+            })?;
+        tracing::debug!(
+            event = "ssh",
+            operation = "open_subsystem",
+            connection = conn.get(),
+            result = "ok"
+        );
         Ok(channel)
     }
 }
@@ -398,14 +454,27 @@ impl SshTransport for RusshTransport {
                 russh::client::connect(Arc::clone(&self.inner.config), address, handler),
             )
             .await
-            .map_err(|_| TransportError::Connect)?
-            .map_err(|_| TransportError::Connect)?;
+            .map_err(|error| {
+                tracing::warn!(event = "connect", operation = "handshake", kind = ?error);
+                TransportError::Connect
+            })?
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "connect",
+                    operation = "handshake",
+                    kind = russh_kind(&error)
+                );
+                TransportError::Connect
+            })?;
             let raw = observed
                 .lock()
                 .await
                 .take()
                 .ok_or(TransportError::Connect)?;
-            let fingerprint = HostKeyFingerprint::new(&raw).map_err(|_| TransportError::Connect)?;
+            let fingerprint = HostKeyFingerprint::new(&raw).map_err(|error| {
+                tracing::warn!(event = "connect", operation = "fingerprint", kind = ?error);
+                TransportError::Connect
+            })?;
             let id = ConnectionId::new(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
             let stored = StoredConnection {
                 handle,
@@ -422,6 +491,7 @@ impl SshTransport for RusshTransport {
         .await;
         tracing::info!(
             event = "connect",
+            operation = "connect",
             host = host.hostname.as_str(),
             port = host.port.get(),
             user = host.username.as_str(),
@@ -475,6 +545,7 @@ impl SshTransport for RusshTransport {
         };
         tracing::info!(
             event = "authenticate",
+            operation = "authenticate",
             method,
             result = result_label(&outcome),
         );
@@ -497,7 +568,7 @@ impl SshTransport for RusshTransport {
                 .handle
                 .channel_open_session()
                 .await
-                .map_err(|_| open_pty_failure(conn))?
+                .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?
         };
         channel
             .request_pty(
@@ -510,11 +581,11 @@ impl SshTransport for RusshTransport {
                 &[],
             )
             .await
-            .map_err(|_| open_pty_failure(conn))?;
+            .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?;
         channel
             .request_shell(false)
             .await
-            .map_err(|_| open_pty_failure(conn))?;
+            .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?;
 
         let (mut reader, writer) = channel.split();
         let channel_id = ChannelId::new(self.inner.next_channel_id.fetch_add(1, Ordering::Relaxed));
@@ -528,6 +599,7 @@ impl SshTransport for RusshTransport {
         );
         tracing::info!(
             event = "open_pty",
+            operation = "open_pty",
             connection = conn.get(),
             channel = channel_id.get(),
             result = "ok"
@@ -543,7 +615,26 @@ impl SshTransport for RusshTransport {
                     // capturarlo sin bloquear el runtime ni retener locks del transporte.
                     match tokio::time::timeout(Duration::from_secs(1), reader.wait()).await {
                         Ok(Some(msg)) => msg,
-                        Ok(None) | Err(_) => break,
+                        Ok(None) => {
+                            tracing::debug!(
+                                event = "pty",
+                                operation = "read",
+                                connection = conn.get(),
+                                channel = channel_id.get(),
+                                result = "eof"
+                            );
+                            break;
+                        }
+                        Err(_) => {
+                            tracing::debug!(
+                                event = "pty",
+                                operation = "read",
+                                connection = conn.get(),
+                                channel = channel_id.get(),
+                                result = "timeout"
+                            );
+                            break;
+                        }
                     }
                 } else {
                     match reader.wait().await {
@@ -581,12 +672,25 @@ impl SshTransport for RusshTransport {
                 .handle
                 .channel_open_session()
                 .await
-                .map_err(|_| TransportError::Io)?
+                .map_err(|error| {
+                    tracing::warn!(
+                        event = "ssh",
+                        operation = "exec",
+                        connection = conn.get(),
+                        kind = russh_kind(&error)
+                    );
+                    TransportError::Io
+                })?
         };
-        channel
-            .exec(true, command)
-            .await
-            .map_err(|_| TransportError::Io)?;
+        channel.exec(true, command).await.map_err(|error| {
+            tracing::warn!(
+                event = "ssh",
+                operation = "exec",
+                connection = conn.get(),
+                kind = russh_kind(&error)
+            );
+            TransportError::Io
+        })?;
 
         let collect = async {
             let mut stdout = Vec::new();
@@ -609,9 +713,19 @@ impl SshTransport for RusshTransport {
                 status,
             }
         };
-        tokio::time::timeout(Duration::from_secs(5), collect)
+        let result = tokio::time::timeout(Duration::from_secs(5), collect)
             .await
-            .map_err(|_| TransportError::Io)
+            .map_err(|error| {
+                tracing::warn!(event = "ssh", operation = "exec", connection = conn.get(), kind = ?error);
+                TransportError::Io
+            });
+        tracing::info!(
+            event = "ssh",
+            operation = "exec",
+            connection = conn.get(),
+            result = result_label(&result)
+        );
+        result
     }
 
     async fn write(&self, channel: ChannelId, bytes: &[u8]) -> Result<(), TransportError> {
@@ -624,10 +738,22 @@ impl SshTransport for RusshTransport {
                     .writer,
             )
         };
-        writer
-            .data_bytes(bytes.to_vec())
-            .await
-            .map_err(|_| TransportError::Io)
+        let result = writer.data_bytes(bytes.to_vec()).await.map_err(|error| {
+            tracing::warn!(
+                event = "pty",
+                operation = "write",
+                channel = channel.get(),
+                kind = russh_kind(&error)
+            );
+            TransportError::Io
+        });
+        tracing::debug!(
+            event = "pty",
+            operation = "write",
+            channel = channel.get(),
+            result = result_label(&result)
+        );
+        result
     }
 
     async fn resize(&self, channel: ChannelId, size: PtySize) -> Result<(), TransportError> {
@@ -640,10 +766,25 @@ impl SshTransport for RusshTransport {
                     .writer,
             )
         };
-        writer
+        let result = writer
             .window_change(u32::from(size.cols), u32::from(size.rows), 0, 0)
             .await
-            .map_err(|_| TransportError::Resize)
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "pty",
+                    operation = "resize",
+                    channel = channel.get(),
+                    kind = russh_kind(&error)
+                );
+                TransportError::Resize
+            });
+        tracing::debug!(
+            event = "pty",
+            operation = "resize",
+            channel = channel.get(),
+            result = result_label(&result)
+        );
+        result
     }
 
     async fn close(&self, conn: ConnectionId) -> Result<(), TransportError> {
@@ -652,6 +793,7 @@ impl SshTransport for RusshTransport {
             connections.remove(&conn).ok_or_else(|| {
                 tracing::warn!(
                     event = "close",
+                    operation = "close",
                     connection = conn.get(),
                     result = "NotConnected"
                 );
@@ -674,30 +816,62 @@ impl SshTransport for RusshTransport {
             writers
         };
         for writer in writers {
-            let _ = writer.close().await;
+            if let Err(error) = writer.close().await {
+                tracing::warn!(
+                    event = "pty",
+                    operation = "close_pty",
+                    connection = conn.get(),
+                    kind = russh_kind(&error)
+                );
+            }
         }
         let stored = connection.lock().await;
         let result = stored
             .handle
             .disconnect(Disconnect::ByApplication, "", "")
             .await;
+        if let Err(error) = &result {
+            tracing::warn!(
+                event = "ssh",
+                operation = "close",
+                connection = conn.get(),
+                kind = russh_kind(error)
+            );
+        }
         tracing::info!(
             event = "close",
+            operation = "close",
             connection = conn.get(),
-            result = result_label(&result),
+            result = if result.is_ok() { "ok" } else { "failed" },
         );
-        result.map_err(|_| TransportError::Close)
+        if result.is_ok() {
+            Ok(())
+        } else {
+            Err(TransportError::Close)
+        }
     }
 }
 
 async fn decode_key(key: PrivateKey) -> Result<russh::keys::PrivateKey, TransportError> {
     tokio::task::spawn_blocking(move || {
-        let text =
-            std::str::from_utf8(key.as_bytes()).map_err(|_| TransportError::Authentication)?;
-        russh::keys::decode_secret_key(text, None).map_err(|_| TransportError::Authentication)
+        let text = std::str::from_utf8(key.as_bytes()).map_err(|error| {
+            tracing::warn!(event = "ssh", operation = "decode_key", kind = ?error);
+            TransportError::Authentication
+        })?;
+        russh::keys::decode_secret_key(text, None).map_err(|_| {
+            tracing::warn!(
+                event = "ssh",
+                operation = "decode_key",
+                kind = "invalid_key"
+            );
+            TransportError::Authentication
+        })
     })
     .await
-    .map_err(|_| TransportError::Authentication)?
+    .map_err(|error| {
+        tracing::warn!(event = "ssh", operation = "decode_key", kind = ?error);
+        TransportError::Authentication
+    })?
 }
 
 fn map_auth_error(error: RusshError) -> TransportError {

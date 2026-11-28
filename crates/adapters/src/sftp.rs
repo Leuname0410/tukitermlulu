@@ -32,6 +32,21 @@ fn result_label<T, E: std::fmt::Debug>(result: &Result<T, E>) -> String {
     }
 }
 
+/// Variante segura de un error SFTP: nunca incluye mensajes del servidor ni rutas.
+fn sftp_kind(error: &SftpClientError) -> &'static str {
+    match error {
+        SftpClientError::Status(status) => match status.status_code {
+            StatusCode::NoSuchFile => "no_such_file",
+            StatusCode::PermissionDenied => "permission_denied",
+            StatusCode::Eof => "eof",
+            _ => "status",
+        },
+        SftpClientError::IO(_) => "io",
+        SftpClientError::Timeout => "timeout",
+        _ => "protocol",
+    }
+}
+
 #[derive(Clone)]
 struct CachedSession {
     session: Arc<RawSftpSession>,
@@ -64,19 +79,41 @@ impl RusshFileSystem {
             .transport
             .open_subsystem(conn, "sftp")
             .await
-            .map_err(|_| FsError::Operation)?;
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "sftp", operation = "open_sftp_session", connection = conn.get(),
+                    kind = ?error
+                );
+                FsError::Operation
+            })?;
         let mut session = RawSftpSession::new(channel.into_stream());
-        session.init().await.map_err(map_sftp_error)?;
+        session.init().await.map_err(|error| {
+            tracing::warn!(
+                event = "sftp",
+                operation = "init_session",
+                connection = conn.get(),
+                kind = sftp_kind(&error)
+            );
+            map_sftp_error(error)
+        })?;
         let mut read_len = TRANSFER_CHUNK as u32;
         let mut write_len = TRANSFER_CHUNK as u32;
-        if let Ok(limits) = session.limits().await {
-            if limits.max_read_len > 0 {
-                read_len = read_len.min(limits.max_read_len.min(u32::MAX as u64) as u32);
+        match session.limits().await {
+            Ok(limits) => {
+                if limits.max_read_len > 0 {
+                    read_len = read_len.min(limits.max_read_len.min(u32::MAX as u64) as u32);
+                }
+                if limits.max_write_len > 0 {
+                    write_len = write_len.min(limits.max_write_len.min(u32::MAX as u64) as u32);
+                }
+                session.set_limits(limits.into());
             }
-            if limits.max_write_len > 0 {
-                write_len = write_len.min(limits.max_write_len.min(u32::MAX as u64) as u32);
-            }
-            session.set_limits(limits.into());
+            Err(error) => tracing::warn!(
+                event = "sftp",
+                operation = "limits",
+                connection = conn.get(),
+                kind = sftp_kind(&error)
+            ),
         }
         let session = Arc::new(session);
         let cached = CachedSession {
@@ -119,9 +156,11 @@ impl RusshFileSystem {
         let result = match action(Arc::clone(&session)).await {
             Ok(value) => Ok(value),
             Err(error) => {
+                let kind = sftp_kind(&error);
                 if channel_closed(&error) {
                     self.invalidate(conn, &session).await;
                 }
+                tracing::warn!(event = "sftp", operation, connection = conn.get(), kind);
                 Err(map_sftp_error(error))
             }
         };
@@ -149,8 +188,14 @@ impl RemoteFileSystem for RusshFileSystem {
                 if name == "." || name == ".." {
                     return None;
                 }
+                let joined = path
+                    .join(&name)
+                    .inspect_err(|error| {
+                        tracing::debug!(event = "sftp", operation = "list_join", kind = ?error);
+                    })
+                    .ok()?;
                 Some(FileEntry {
-                    path: path.join(&name).ok()?,
+                    path: joined,
                     is_dir: file_type_is_dir(&metadata),
                     size: metadata.size.unwrap_or(0),
                     permissions: metadata.permissions.map(|mode| mode & 0o7777),
@@ -230,7 +275,10 @@ impl RemoteFileSystem for RusshFileSystem {
             .ok_or(FsError::Operation)?
             .filename
             .to_string();
-        RemotePath::new(&name).map_err(|_| FsError::Operation)
+        RemotePath::new(&name).map_err(|error| {
+            tracing::warn!(event = "sftp", operation = "home", connection = conn.get(), kind = ?error);
+            FsError::Operation
+        })
     }
 }
 
@@ -246,7 +294,13 @@ impl FileTransfer for RusshFileSystem {
         match tokio::fs::metadata(local).await {
             Ok(_) => return Err(TransferError::AlreadyExists),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(TransferError::LocalIo),
+            Err(error) => {
+                tracing::warn!(
+                    event = "transfer", operation = "check_local", connection = conn.get(),
+                    kind = ?error.kind()
+                );
+                return Err(TransferError::LocalIo);
+            }
         }
         let stat = self.stat(conn, remote).await.map_err(map_fs_error)?;
         if stat.is_dir {
@@ -280,12 +334,22 @@ impl FileTransfer for RusshFileSystem {
                 cancel,
             )
             .await?;
-            target.flush().await.map_err(|_| TransferError::LocalIo)?;
+            target.flush().await.map_err(|error| {
+                tracing::warn!(
+                    event = "transfer", operation = "flush_part", connection = conn.get(),
+                    kind = ?error.kind()
+                );
+                TransferError::LocalIo
+            })?;
             drop(target);
             close_handle(&cached.session, handle.clone()).await?;
-            tokio::fs::rename(&part, local)
-                .await
-                .map_err(|_| TransferError::LocalIo)?;
+            tokio::fs::rename(&part, local).await.map_err(|error| {
+                tracing::warn!(
+                    event = "transfer", operation = "rename_part", connection = conn.get(),
+                    kind = ?error.kind()
+                );
+                TransferError::LocalIo
+            })?;
             Ok(transferred)
         }
         .await;
@@ -336,6 +400,10 @@ impl FileTransfer for RusshFileSystem {
         cancel: &CancelToken,
     ) -> Result<u64, TransferError> {
         let metadata = tokio::fs::metadata(local).await.map_err(|error| {
+            tracing::warn!(
+                event = "transfer", operation = "local_metadata", connection = conn.get(),
+                kind = ?error.kind()
+            );
             if error.kind() == std::io::ErrorKind::NotFound {
                 TransferError::NotFound
             } else {
@@ -355,9 +423,13 @@ impl FileTransfer for RusshFileSystem {
             Err(FsError::NotFound) => {}
             Err(error) => return Err(map_fs_error(error)),
         }
-        let mut source = tokio::fs::File::open(local)
-            .await
-            .map_err(|_| TransferError::LocalIo)?;
+        let mut source = tokio::fs::File::open(local).await.map_err(|error| {
+            tracing::warn!(
+                event = "transfer", operation = "open_local", connection = conn.get(),
+                kind = ?error.kind()
+            );
+            TransferError::LocalIo
+        })?;
         let handle = open_handle(
             &cached.session,
             part.as_str(),
@@ -557,10 +629,12 @@ where
             eof = next_offset >= total;
         }
 
-        target
-            .write_all(&bytes)
-            .await
-            .map_err(|_| TransferError::LocalIo)?;
+        target.write_all(&bytes).await.map_err(|error| {
+            tracing::warn!(
+                event = "transfer", operation = "download_write", kind = ?error.kind()
+            );
+            TransferError::LocalIo
+        })?;
         transferred += read as u64;
         progress.progress(transferred, Some(total));
 
@@ -587,7 +661,10 @@ async fn copy_upload(
     progress: &dyn TransferProgress,
     cancel: &CancelToken,
 ) -> Result<u64, TransferError> {
-    let chunk_len = usize::try_from(write_len.max(1)).unwrap_or(TRANSFER_CHUNK);
+    let chunk_len = usize::try_from(write_len.max(1)).unwrap_or_else(|error| {
+        tracing::debug!(event = "transfer", operation = "upload_chunk", kind = ?error);
+        TRANSFER_CHUNK
+    });
     let mut inflight: VecDeque<WriteSlot> = VecDeque::with_capacity(TRANSFER_WINDOW);
     let mut next_offset = 0_u64;
     let mut transferred = 0_u64;
@@ -601,10 +678,12 @@ async fn copy_upload(
 
         while !source_eof && inflight.len() < TRANSFER_WINDOW {
             let mut buffer = vec![0_u8; chunk_len];
-            let read = source
-                .read(&mut buffer)
-                .await
-                .map_err(|_| TransferError::LocalIo)?;
+            let read = source.read(&mut buffer).await.map_err(|error| {
+                tracing::warn!(
+                    event = "transfer", operation = "upload_read", kind = ?error.kind()
+                );
+                TransferError::LocalIo
+            })?;
             if read == 0 {
                 source_eof = true;
                 break;
@@ -631,7 +710,10 @@ async fn copy_upload(
         };
         slot.task
             .await
-            .map_err(|_| TransferError::Remote)?
+            .map_err(|error| {
+                tracing::warn!(event = "transfer", operation = "upload_write", kind = ?error);
+                TransferError::Remote
+            })?
             .map_err(map_transfer_error)?;
         transferred += slot.len;
         progress.progress(transferred.min(total), Some(total));
@@ -646,25 +728,25 @@ async fn copy_upload(
 }
 
 async fn drain_reads(inflight: &mut VecDeque<ReadSlot>) {
+    let mut logged = false;
     while let Some(slot) = inflight.pop_front() {
-        if let Err(error) = slot.task.await {
-            tracing::warn!(
-                event = "sftp",
-                operation = "drain_read",
-                result = error.to_string()
-            );
+        if let Err(error) = slot.task.await
+            && !logged
+        {
+            tracing::warn!(event = "sftp", operation = "drain_read", kind = ?error);
+            logged = true;
         }
     }
 }
 
 async fn drain_writes(inflight: &mut VecDeque<WriteSlot>) {
+    let mut logged = false;
     while let Some(slot) = inflight.pop_front() {
-        if let Err(error) = slot.task.await {
-            tracing::warn!(
-                event = "sftp",
-                operation = "drain_write",
-                result = error.to_string()
-            );
+        if let Err(error) = slot.task.await
+            && !logged
+        {
+            tracing::warn!(event = "sftp", operation = "drain_write", kind = ?error);
+            logged = true;
         }
     }
 }
@@ -734,7 +816,10 @@ fn local_part(path: &Path) -> PathBuf {
 
 /// Nombre del parcial remoto, añadiendo `.part` a la ruta destino.
 fn remote_part(path: &RemotePath) -> Result<RemotePath, TransferError> {
-    RemotePath::new(&format!("{}.part", path.as_str())).map_err(|_| TransferError::Remote)
+    RemotePath::new(&format!("{}.part", path.as_str())).map_err(|error| {
+        tracing::warn!(event = "sftp", operation = "remote_part", kind = ?error);
+        TransferError::Remote
+    })
 }
 
 fn map_fs_error(error: FsError) -> TransferError {
@@ -854,10 +939,7 @@ mod tests {
         let fs = RusshFileSystem::new(RusshTransport::new());
         let lines = capture(|| {
             assert!(matches!(
-                run(fs.stat(
-                    ConnectionId::new(404),
-                    &RemotePath::new("/tmp").unwrap()
-                )),
+                run(fs.stat(ConnectionId::new(404), &RemotePath::new("/tmp").unwrap())),
                 Err(FsError::Operation)
             ));
         });

@@ -48,7 +48,11 @@ impl Osc7Tracker {
     fn finish(&mut self) -> Option<RemotePath> {
         let payload = std::mem::take(&mut self.buffer);
         self.state = State::Ground;
-        decode_path(&payload)
+        let path = decode_path(&payload);
+        if path.is_none() {
+            tracing::warn!(event = "pty", operation = "osc7_decode", result = "invalid");
+        }
+        path
     }
 }
 

@@ -182,6 +182,20 @@ pub(crate) async fn negotiate<S>(stream: &mut S) -> Result<SocksRequest, SocksEr
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let result = negotiate_inner(stream).await;
+    tracing::debug!(
+        event = "tunnel",
+        operation = "socks_negotiate",
+        result = if result.is_ok() { "ok" } else { "failed" }
+    );
+    result
+}
+
+/// Negociación real, separada para registrar el resultado en todos los retornos.
+async fn negotiate_inner<S>(stream: &mut S) -> Result<SocksRequest, SocksError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut header = [0_u8; 2];
     read_exact(stream, &mut header).await?;
     let count = match greeting_len(&header) {
