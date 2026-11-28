@@ -97,6 +97,22 @@ describe("tunnelModel", () => {
     expect(validateTunnelInput({ ...base, name: "n", bindPort: "8080", targetPort: "80" })).toBeNull();
   });
 
+  it("should validate syntactic IPv4 and IPv6 listen addresses", () => {
+    const base = defaultTunnelInput("local", 7);
+    const withBind = (bindAddress: string) => ({
+      ...base,
+      name: "n",
+      bindAddress,
+      bindPort: "8080",
+      targetPort: "80",
+    });
+    expect(validateTunnelInput(withBind("300.1.1.1"))).toBeTruthy();
+    expect(validateTunnelInput(withBind("127.0.0.1"))).toBeNull();
+    expect(validateTunnelInput(withBind("0.0.0.0"))).toBeNull();
+    expect(validateTunnelInput(withBind("::1"))).toBeNull();
+    expect(validateTunnelInput(withBind("2001:db8::1"))).toBeNull();
+  });
+
   it("should return texts for the 4 failures", () => {
     expect(tunnelFailureText("connection")).toBe("No se pudo conectar al servidor");
     expect(tunnelFailureText("invalid_key")).toBe("Llave inválida");
@@ -221,6 +237,92 @@ describe("TunnelsView", () => {
     expect(checkbox.checked).toBe(false);
     fireEvent.click(checkbox);
     expect(screen.getByRole("note").textContent).toMatch(/red local/i);
+  });
+
+  it("should send the LAN bind address when Permitir LAN is checked and restore loopback when unchecked", async () => {
+    render(<TunnelsView sessions={sessions} />);
+    await waitFor(() => expect(mocks.listTunnels).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByLabelText("Permitir LAN"));
+    expect(screen.getByRole("note").textContent).toMatch(/red local/i);
+    const listen = screen.getByLabelText("Escuchar en") as HTMLInputElement;
+    expect(listen.value).toBe("0.0.0.0");
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "LAN" } });
+    fireEvent.change(screen.getByLabelText("Puerto local"), { target: { value: "8080" } });
+    fireEvent.change(screen.getByLabelText("Host destino"), { target: { value: "db" } });
+    fireEvent.change(screen.getByLabelText("Puerto destino"), { target: { value: "5432" } });
+    fireEvent.click(screen.getByRole("button", { name: "Crear túnel" }));
+
+    await waitFor(() => expect(mocks.saveTunnel).toHaveBeenCalledTimes(1));
+    expect(mocks.saveTunnel.mock.calls[0]?.[0]).toMatchObject({
+      bindAddress: "0.0.0.0",
+      allowLan: true,
+    });
+
+    expect((screen.getByLabelText("Permitir LAN") as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByLabelText("Escuchar en")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Local" } });
+    fireEvent.change(screen.getByLabelText("Puerto local"), { target: { value: "8081" } });
+    fireEvent.change(screen.getByLabelText("Puerto destino"), { target: { value: "5432" } });
+    fireEvent.click(screen.getByRole("button", { name: "Crear túnel" }));
+
+    await waitFor(() => expect(mocks.saveTunnel).toHaveBeenCalledTimes(2));
+    expect(mocks.saveTunnel.mock.calls[1]?.[0]).toMatchObject({
+      bindAddress: "127.0.0.1",
+      allowLan: false,
+    });
+  });
+
+  it("should send allInterfaces remote bind when Permitir LAN is checked on a remote tunnel", async () => {
+    render(<TunnelsView sessions={sessions} />);
+    await waitFor(() => expect(mocks.listTunnels).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "remote" } });
+    fireEvent.click(screen.getByLabelText("Permitir LAN"));
+    expect((screen.getByLabelText("En el servidor") as HTMLSelectElement).value).toBe("allInterfaces");
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Remoto" } });
+    fireEvent.change(screen.getByLabelText("Puerto destino"), { target: { value: "3000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Crear túnel" }));
+
+    await waitFor(() => expect(mocks.saveTunnel).toHaveBeenCalled());
+    expect(mocks.saveTunnel.mock.calls[0]?.[0]).toMatchObject({
+      kind: "remote",
+      remoteBind: "allInterfaces",
+      allowLan: true,
+      remotePort: null,
+    });
+  });
+
+  it("should preload the form when Editar is clicked and save with the tunnel id", async () => {
+    mocks.listTunnels.mockResolvedValue([
+      makeTunnel({ id: 2, name: "DB", bindPort: 8080, targetHost: "db", targetPort: 5432 }),
+    ]);
+    render(<TunnelsView sessions={sessions} />);
+    const row = (await screen.findByText("DB")).closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Editar" }));
+
+    expect(screen.getByRole("heading", { name: "Editar túnel" })).toBeTruthy();
+    expect((screen.getByLabelText("Nombre") as HTMLInputElement).value).toBe("DB");
+    expect((screen.getByLabelText("Puerto local") as HTMLInputElement).value).toBe("8080");
+    fireEvent.change(screen.getByLabelText("Puerto local"), { target: { value: "9000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar túnel" }));
+
+    await waitFor(() =>
+      expect(mocks.saveTunnel).toHaveBeenCalledWith(expect.objectContaining({ id: 2, bindPort: 9000 })),
+    );
+  });
+
+  it("should disable Editar when the tunnel is active or reconnecting", async () => {
+    mocks.listTunnels.mockResolvedValue([
+      makeTunnel({ id: 1, name: "Activo", status: "active" }),
+      makeTunnel({ id: 2, name: "Reconectando", status: "reconnecting" }),
+    ]);
+    render(<TunnelsView sessions={sessions} />);
+    for (const name of ["Activo", "Reconectando"]) {
+      const row = (await screen.findByText(name)).closest("li") as HTMLElement;
+      const button = within(row).getByRole("button", { name: "Editar" }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe("Detén el túnel para editarlo");
+    }
   });
 
   it("should call unlisten on unmount", async () => {
