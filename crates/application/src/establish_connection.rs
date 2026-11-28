@@ -19,12 +19,8 @@ pub struct EstablishRequest<'a> {
 /// Resultado de establecer la conexión, o lo que falta para completarla.
 #[derive(Debug)]
 pub enum EstablishOutcome {
-    Authenticated {
-        connection: ConnectionId,
-    },
-    NeedsHostKeyApproval {
-        fingerprint: HostKeyFingerprint,
-    },
+    Authenticated { connection: ConnectionId },
+    NeedsHostKeyApproval { fingerprint: HostKeyFingerprint },
     NeedsPassword,
     NeedsPassphrase,
 }

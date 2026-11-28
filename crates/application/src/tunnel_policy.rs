@@ -43,18 +43,52 @@ pub enum TunnelPrompt {
 impl ReconnectPolicy {
     /// Devuelve `base * 2^attempt`, acotado por `max` y sin desbordar aunque `attempt` sea grande.
     pub fn delay(&self, attempt: u32) -> Duration {
-        Duration::ZERO
+        let mut delay = self.base.min(self.max);
+        // 64 duplicaciones bastan para alcanzar `Duration::MAX`; el bucle nunca desborda.
+        for _ in 0..attempt.min(64) {
+            if delay >= self.max {
+                break;
+            }
+            delay = delay.checked_mul(2).unwrap_or(self.max).min(self.max);
+        }
+        delay
     }
 }
 
 /// Clasifica un error de conexión para decidir si se reintenta o se muestra un fallo.
-pub fn classify(_error: &ConnectError, _auth: &AuthMethod) -> TunnelDecision {
-    TunnelDecision::Retry
+pub fn classify(error: &ConnectError, auth: &AuthMethod) -> TunnelDecision {
+    if matches!(
+        error,
+        ConnectError::Transport(
+            TransportError::Connect | TransportError::Io | TransportError::NotConnected
+        )
+    ) {
+        return TunnelDecision::Retry;
+    }
+    let failure = match error {
+        ConnectError::Transport(
+            TransportError::AuthenticationRejected | TransportError::Authentication,
+        ) => match auth {
+            AuthMethod::Password { .. } => TunnelFailure::InvalidPassword,
+            AuthMethod::PublicKey { .. } => TunnelFailure::InvalidKey,
+        },
+        ConnectError::Key(_) => TunnelFailure::InvalidKey,
+        // HostKeyChanged, Secret, HostKey y el resto de transportes son definitivos (ADR-005).
+        _ => TunnelFailure::Connection,
+    };
+    TunnelDecision::Fail(failure)
 }
 
 /// Extrae, si hace falta, el dato que la UI debe pedir antes de reintentar.
-pub fn classify_outcome(_outcome: &EstablishOutcome) -> Option<TunnelPrompt> {
-    None
+pub fn classify_outcome(outcome: &EstablishOutcome) -> Option<TunnelPrompt> {
+    match outcome {
+        EstablishOutcome::Authenticated { .. } => None,
+        EstablishOutcome::NeedsHostKeyApproval { fingerprint } => {
+            Some(TunnelPrompt::HostKey(fingerprint.clone()))
+        }
+        EstablishOutcome::NeedsPassword => Some(TunnelPrompt::Password),
+        EstablishOutcome::NeedsPassphrase => Some(TunnelPrompt::Passphrase),
+    }
 }
 
 #[cfg(test)]
@@ -68,7 +102,7 @@ mod tests {
 
     use crate::establish_connection::{ConnectError, EstablishOutcome};
 
-    use super::{classify, classify_outcome, ReconnectPolicy, TunnelDecision, TunnelPrompt};
+    use super::{ReconnectPolicy, TunnelDecision, TunnelPrompt, classify, classify_outcome};
 
     fn fp() -> HostKeyFingerprint {
         HostKeyFingerprint::new("SHA256:abc").unwrap()

@@ -7,7 +7,7 @@ use tuki_core::ports::{
 use tuki_core::session::Session;
 
 use crate::establish_connection::{
-    close_on_failure, EstablishConnection, EstablishOutcome, EstablishRequest,
+    EstablishConnection, EstablishOutcome, EstablishRequest, close_on_failure,
 };
 
 pub use crate::establish_connection::ConnectError;

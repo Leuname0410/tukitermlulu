@@ -284,6 +284,7 @@ impl CommandError {
             ConnectError::Key(error) => Self::from_key(error),
             ConnectError::Secret(error) => Self::new("io", error),
             ConnectError::HostKey(error) => Self::new("io", error),
+            ConnectError::Close => Self::new("io", message),
         }
     }
 
