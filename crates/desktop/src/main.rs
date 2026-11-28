@@ -8,6 +8,8 @@ mod shell_hook;
 mod terminal;
 mod transfers;
 mod tunnel_commands;
+mod tunnel_dto;
+mod tunnel_emitter;
 mod tunnels;
 mod ui_log;
 
@@ -32,9 +34,10 @@ use crate::transfers::{
     transfer_worker,
 };
 use crate::tunnel_commands::{
-    TunnelEmitter, auto_start_tunnels, build_tunnel_manager, tunnel_delete, tunnel_list,
-    tunnel_save, tunnel_start, tunnel_stop,
+    auto_start_tunnels, build_tunnel_manager, tunnel_delete, tunnel_list, tunnel_save,
+    tunnel_start, tunnel_stop,
 };
+use crate::tunnel_emitter::TunnelEmitter;
 use crate::ui_log::log_ui_error;
 
 fn main() {
