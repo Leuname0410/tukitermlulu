@@ -12,6 +12,7 @@ import {
   duplicateSession,
   listFolders,
   listSessions,
+  logUiError,
   saveFolder,
   updateSession,
 } from "../lib/api";
@@ -35,6 +36,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     deleteSession: vi.fn(),
     saveFolder: vi.fn(),
     deleteFolder: vi.fn(),
+    logUiError: vi.fn(),
   };
 });
 
@@ -167,6 +169,10 @@ describe("sessionTree", () => {
 });
 
 describe("SessionForm", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -206,6 +212,18 @@ describe("SessionForm", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(password.value).toBe(""));
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ name: "Nueva" }), { kind: "set", value: "s3cret" });
+  });
+
+  it("should log the error when saving a session fails", async () => {
+    const onSubmit = vi.fn(() => Promise.reject(new Error("backend caído")));
+    render(<SessionForm folders={[]} onSubmit={onSubmit} onCancel={() => undefined} />);
+    const form = screen.getByRole("form", { name: "Nueva sesión" });
+    fillForm(form);
+
+    fireEvent.click(within(form).getByRole("button", { name: "Guardar" }));
+
+    expect(await screen.findByText("No se pudo guardar la sesión")).toBeTruthy();
+    expect(vi.mocked(logUiError)).toHaveBeenCalledWith("sessions.save", expect.any(Error));
   });
 
   it("should send shell integration enabled by default and disabled when unchecked", async () => {

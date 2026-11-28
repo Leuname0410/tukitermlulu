@@ -8,6 +8,15 @@ import {
   saveWidth,
 } from "./splitModel";
 
+const { logUiError } = vi.hoisted(() => ({
+  logUiError: vi.fn<(scope: string, error: unknown) => void>(),
+}));
+
+vi.mock("../lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api")>();
+  return { ...actual, logUiError };
+});
+
 function mockStorage(throwOnSet = false, throwOnGet = false): Storage {
   const data = new Map<string, string>();
   return {
@@ -40,6 +49,7 @@ function mockStorage(throwOnSet = false, throwOnGet = false): Storage {
 
 describe("splitModel", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.stubGlobal("localStorage", mockStorage());
   });
 
@@ -64,11 +74,13 @@ describe("splitModel", () => {
     expect(loadWidth(undefined)).toBe(DEFAULT_SIDEBAR_WIDTH);
   });
 
-  it("should return default width without breaking when localStorage throws", () => {
+  it("should log storage errors and fall back to the default width when localStorage throws", () => {
     vi.stubGlobal("localStorage", mockStorage(true, true));
 
     expect(loadWidth(1)).toBe(DEFAULT_SIDEBAR_WIDTH);
     expect(() => saveWidth(1, 320)).not.toThrow();
+    expect(logUiError).toHaveBeenCalledWith("layout.loadWidth", expect.any(Error));
+    expect(logUiError).toHaveBeenCalledWith("layout.saveWidth", expect.any(Error));
   });
 });
 

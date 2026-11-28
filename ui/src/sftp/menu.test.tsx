@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   downloadsDir: vi.fn(),
   enqueueDownload: vi.fn(),
   enqueueUpload: vi.fn(),
+  logUiError: vi.fn(),
   onFileDrop: vi.fn(),
   onTransfers: vi.fn(),
   sftpChmod: vi.fn(),
@@ -167,6 +168,17 @@ describe("menú contextual SFTP", () => {
     expect(mocks.sftpList).toHaveBeenCalledWith(1, "/home/alice");
   });
 
+  it("should log the error when removing an entry fails", async () => {
+    const error = new Error("sftp remove failed");
+    mocks.sftpRemove.mockRejectedValueOnce(error);
+    await showSidebar();
+    openMenu("notes.txt");
+
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "Borrar" }));
+
+    await waitFor(() => expect(mocks.logUiError).toHaveBeenCalledWith("sftp.remove", error));
+  });
+
   it("should not remove the entry when confirm is cancelled", async () => {
     await showSidebar();
     window.confirm = vi.fn(() => false);
@@ -235,6 +247,19 @@ describe("menú contextual SFTP", () => {
       expect(mocks.sftpChmod).toHaveBeenCalledWith(1, "/home/alice/notes.txt", 0o640),
     );
     expect(mocks.sftpList).toHaveBeenCalledWith(1, "/home/alice");
+  });
+
+  it("should log the error when applying permissions fails", async () => {
+    const error = new Error("sftp chmod failed");
+    mocks.sftpChmod.mockRejectedValueOnce(error);
+    await showSidebar([file("notes.txt", 0o754)]);
+    openMenu("notes.txt");
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: /Permisos/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Permisos" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Aplicar" }));
+
+    await waitFor(() => expect(mocks.logUiError).toHaveBeenCalledWith("sftp.chmod", error));
   });
 
   it("should not chmod when the octal mode is outside 0-7777", async () => {
