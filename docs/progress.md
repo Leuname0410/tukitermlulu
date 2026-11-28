@@ -79,6 +79,21 @@ El `opencode` 1.19.6 del PATH (npm) no puede abrir la DB ya migrada por la 2.4.2
 
 T-31b: descartado. El e2e del cliente Windows está en T-31a; los servidores Windows van al checklist manual T-36.
 
+| T-40a | APPROVE | 2 | 5 | rama `feat/T-40a-tunnel-domain` desde `main`. Dominio + `TunnelRunner`/`TunnelEvents`. R1: errores específicos `LanBindNotAllowed`/`InvalidTunnelName` |
+| T-40b | APPROVE | 2 | 4 | rama `feat/T-40b-local-tunnel`. Túnel local. R1: `accept` moría en silencio; id duplicado |
+| T-40c | APPROVE | 2 | 4 | rama `feat/T-40c-remote-tunnel`. Túnel remoto con registro. R1 BLOCKER: `transmute` en un test → `Option<Port>`; test flaky |
+| T-40d | APPROVE | 1 | 4 | rama `feat/T-40d-socks5`. SOCKS5 mínimo propio |
+| T-40e | APPROVE | 1 | 5 | rama `feat/T-40e-establish`. `EstablishConnection` + política de reconexión pura |
+| T-40f | APPROVE | 1 | 2 | rama `feat/T-40f-tunnel-repo`. SQLite v3, tabla `tunnels` en cascada; `foreign_keys = ON` |
+| T-40g1 | APPROVE | 2 | 3 | rama `feat/T-40g1-tunnel-manager`. Manager con conexión compartida y reconexión. R1: lock global cruzando la red → locks por sesión |
+| T-40g2 | APPROVE | 1 | 4 | rama `feat/T-40g2-tunnel-commands`. Comandos, evento `tunnels`, `auto_start`. MINOR: `tunnel_commands.rs` ~780 líneas de producción (partir) |
+| T-40h | APPROVE | 2 | 7 | rama `feat/T-40h-tunnels-ui`. Vista "Túneles" de un clic. R1: "Editar" muerto; "Permitir LAN" sin campo de bind |
+
+## F8: cerrada (2026-11-28). Rama final `feat/T-40h-tunnels-ui`, sin merge a `main`.
+Pendiente humano: probar los túneles con `just dev` (local a una BD, remoto, SOCKS en el navegador, cortar la red → reconexión) y aprobar ADR-007.
+Limitación conocida (`ponytail`): una conexión muerta sin tráfico no se detecta hasta el siguiente uso (sin keepalive).
+Siguiente: indexar con codegraph → revisión de Claude sin contexto → auditoría de logs.
+
 ## F7: cerrada (2026-11-27). Rama final `feat/T-35-readme`, sin merge a `main`.
 Pendiente humano (T-36 y otros):
 - QA manual en los 3 SO contra EC2 Linux/Windows: subida arrastrando, PowerShell 5.1/cmd, CPU con `--disable-gpu` (htop, scroll) y `docs/qa-macos.md`;
