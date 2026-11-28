@@ -896,5 +896,9 @@ mod tests {
             ));
         });
         assert!(lines.iter().any(|line| line == "WARN close"), "{lines:?}");
+        assert!(
+            lines.iter().any(|line| line == "WARN code=10404"),
+            "{lines:?}"
+        );
     }
 }

@@ -513,6 +513,22 @@ mod tests {
     }
 
     #[test]
+    fn should_log_warn_with_code_when_stopping_unknown_tunnel() {
+        let runner = RusshTunnelRunner::new(RusshTransport::new());
+        let lines = capture(|| {
+            assert!(matches!(
+                run(runner.stop(TunnelId::new(404))),
+                Err(TunnelError::NotFound)
+            ));
+        });
+        assert!(lines.iter().any(|line| line == "WARN stop"), "{lines:?}");
+        assert!(
+            lines.iter().any(|line| line == "WARN code=10434"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn should_fail_accept_loop_when_fifty_consecutive_accepts_fail() {
         let mut consecutive = 0;
         for expected in 1..MAX_CONSECUTIVE_ACCEPT_FAILURES {

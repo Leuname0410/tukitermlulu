@@ -229,6 +229,10 @@ mod tests {
             lines.iter().any(|line| line == "ERROR in_memory_set"),
             "{lines:?}"
         );
+        assert!(
+            lines.iter().any(|line| line == "ERROR code=10424"),
+            "{lines:?}"
+        );
     }
 
     #[test]
@@ -250,6 +254,10 @@ mod tests {
         );
         assert!(
             !lines.iter().any(|line| line.contains("104, 117")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line == "WARN code=30602"),
             "{lines:?}"
         );
     }

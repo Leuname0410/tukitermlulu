@@ -142,9 +142,11 @@ pub(crate) mod log_capture {
 
     impl Visit for OperationVisitor<'_> {
         fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-            if field.name() == "operation" {
-                let level = self.level.clone();
-                self.lines.push(format!("{level} {value:?}"));
+            let level = self.level.clone();
+            match field.name() {
+                "operation" => self.lines.push(format!("{level} {value:?}")),
+                "code" => self.lines.push(format!("{level} code={value:?}")),
+                _ => {}
             }
         }
 
@@ -153,6 +155,7 @@ pub(crate) mod log_capture {
             match field.name() {
                 "operation" => self.lines.push(format!("{level} {value}")),
                 "kind" => self.lines.push(format!("{level} kind={value}")),
+                "code" => self.lines.push(format!("{level} code={value}")),
                 _ => {}
             }
         }

@@ -868,6 +868,7 @@ fn channel_closed(error: &SftpClientError) -> bool {
 mod tests {
     use super::*;
     use crate::key_loader::log_capture::{capture, run};
+    use russh_sftp::protocol::Status;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
@@ -947,6 +948,29 @@ mod tests {
             lines.iter().any(|line| line == "WARN open_sftp_session"),
             "{lines:?}"
         );
+        assert!(
+            lines.iter().any(|line| line == "WARN code=30801"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn should_log_only_sftp_status_code_when_server_message_contains_a_path() {
+        let error = SftpClientError::Status(Status {
+            id: 1,
+            status_code: StatusCode::PermissionDenied,
+            error_message: "/home/alice/.ssh/id_rsa no encontrada".to_owned(),
+            language_tag: "es".to_owned(),
+        });
+        let lines = capture(|| log_sftp_close_error(&error));
+
+        assert!(
+            lines.iter().any(|line| line == "WARN close_readdir_handle"),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|line| line == "WARN kind=status_3"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "WARN code=30803"), "{lines:?}");
+        assert!(!lines.iter().any(|line| line.contains("id_rsa")), "{lines:?}");
     }
 
     #[test]

@@ -1076,5 +1076,9 @@ mod tests {
             lines.iter().any(|line| line == "WARN id_to_db"),
             "{lines:?}"
         );
+        assert!(
+            lines.iter().any(|line| line == "WARN code=30702"),
+            "{lines:?}"
+        );
     }
 }
