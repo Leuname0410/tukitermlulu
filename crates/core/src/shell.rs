@@ -4,7 +4,9 @@
 use crate::ports::ExecOutput;
 
 /// Sonda del sistema operativo remoto, ejecutada en un canal `exec` aparte.
-pub const PROBE_COMMAND: &str = "uname -s 2>/dev/null || echo %OS%";
+/// Válida en `sh`, `cmd.exe` y PowerShell 5.1: `;` separa órdenes en las
+/// shells POSIX y PowerShell; `cmd.exe` expande `%OS%` y toma el resto como texto.
+pub const PROBE_COMMAND: &str = "echo %OS% $env:OS;uname -s";
 
 /// Marcador único que delimita el final de la inyección silenciosa (BEL).
 pub const READY_MARKER: &[u8] = b"\x1b]777;tuki-ready\x07";
@@ -30,17 +32,17 @@ pub enum ShellKind {
     Unknown,
 }
 
-/// Clasifica el sistema operativo a partir de la salida estándar de la sonda.
+/// Clasifica el sistema operativo buscando la marca en cualquier línea de la sonda.
 pub fn classify_os(output: &ExecOutput) -> ServerOs {
-    match String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "linux" => ServerOs::Linux,
-        "darwin" => ServerOs::MacOs,
-        "windows_nt" => ServerOs::Windows,
-        _ => ServerOs::Unknown,
+    let stdout = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+    if stdout.lines().any(|line| line.contains("windows_nt")) {
+        ServerOs::Windows
+    } else if stdout.lines().any(|line| line.contains("linux")) {
+        ServerOs::Linux
+    } else if stdout.lines().any(|line| line.contains("darwin")) {
+        ServerOs::MacOs
+    } else {
+        ServerOs::Unknown
     }
 }
 

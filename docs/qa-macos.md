@@ -17,6 +17,7 @@ WKWebView no expone WebDriver, así que no hay e2e automatizado en macOS: el CI 
 - [ ] Terminal: abrir `vim` y `htop`; copiar y pegar con Cmd+C / Cmd+V dentro de la terminal.
 - [ ] SFTP: listar un directorio, subir un archivo arrastrándolo desde Finder, descargarlo, renombrarlo y cambiar permisos (chmod).
 - [ ] Seguimiento de carpeta en `zsh` (shell por defecto de macOS): el prompt muestra la ruta y se actualiza al hacer `cd`.
+- [ ] Shell por sistema operativo: la pestaña abre `zsh` y el sidebar sigue al `cd` (sin cambiar a la shell de login por defecto).
 - [ ] Exportar diagnóstico: generar el informe y comprobar que no contiene contraseñas, passphrases ni llaves.
 
 ## Resultado

@@ -577,16 +577,6 @@ impl SshTransport for RusshTransport {
         sink: Box<dyn PtySink>,
         command: Option<&'static str>,
     ) -> Result<ChannelId, TransportError> {
-        if command.is_some() {
-            // T-70e ejecutará `command` en el canal con PTY; hoy se rechaza de forma tipada.
-            tracing::warn!(
-                event = "open_pty",
-                operation = "open_pty",
-                connection = conn.get(),
-                kind = "command_not_supported"
-            );
-            return Err(TransportError::OpenPty);
-        }
         let channel = {
             let connection = {
                 let connections = self.inner.connections.lock().await;
@@ -611,10 +601,16 @@ impl SshTransport for RusshTransport {
             )
             .await
             .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?;
-        channel
-            .request_shell(false)
-            .await
-            .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?;
+        match command {
+            Some(cmd) => channel
+                .exec(true, cmd)
+                .await
+                .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?,
+            None => channel
+                .request_shell(false)
+                .await
+                .map_err(|error| open_pty_failure(conn, russh_kind(&error)))?,
+        }
 
         let (mut reader, writer) = channel.split();
         let channel_id = ChannelId::new(self.inner.next_channel_id.fetch_add(1, Ordering::Relaxed));
@@ -631,6 +627,7 @@ impl SshTransport for RusshTransport {
             operation = "open_pty",
             connection = conn.get(),
             channel = channel_id.get(),
+            mode = if command.is_some() { "exec" } else { "shell" },
             result = "ok"
         );
 
