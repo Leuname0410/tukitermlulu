@@ -706,3 +706,21 @@ fn map_auth_error(error: RusshError) -> TransportError {
         _ => TransportError::Authentication,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::key_loader::log_capture::{capture, run};
+
+    #[test]
+    fn should_log_warn_when_closing_unknown_connection() {
+        let transport = RusshTransport::new();
+        let lines = capture(|| {
+            assert!(matches!(
+                run(transport.close(ConnectionId::new(404))),
+                Err(TransportError::NotConnected)
+            ));
+        });
+        assert!(lines.iter().any(|line| line == "WARN close"), "{lines:?}");
+    }
+}

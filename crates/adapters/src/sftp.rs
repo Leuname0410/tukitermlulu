@@ -782,6 +782,7 @@ fn channel_closed(error: &SftpClientError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::key_loader::log_capture::{capture, run};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
@@ -846,6 +847,24 @@ mod tests {
 
         assert!(matches!(result, Err(TransferError::Remote)));
         assert_eq!(target, vec![b'A'; 64]);
+    }
+
+    #[test]
+    fn should_log_warn_when_opening_session_on_unknown_connection() {
+        let fs = RusshFileSystem::new(RusshTransport::new());
+        let lines = capture(|| {
+            assert!(matches!(
+                run(fs.stat(
+                    ConnectionId::new(404),
+                    &RemotePath::new("/tmp").unwrap()
+                )),
+                Err(FsError::Operation)
+            ));
+        });
+        assert!(
+            lines.iter().any(|line| line == "WARN open_sftp_session"),
+            "{lines:?}"
+        );
     }
 
     #[test]

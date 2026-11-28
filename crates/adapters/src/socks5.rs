@@ -330,4 +330,21 @@ mod tests {
         assert_eq!(parse_greeting(&[5, 1]), Err(SocksError::Incomplete));
         assert_eq!(parse_greeting(&[4, 1, 0]), Err(SocksError::Version));
     }
+
+    #[test]
+    fn should_log_warn_and_result_when_negotiation_read_fails() {
+        use crate::key_loader::log_capture::{capture, run};
+        let lines = capture(|| {
+            let mut empty = tokio::io::empty();
+            assert!(run(super::negotiate(&mut empty)).is_err());
+        });
+        assert!(
+            lines.iter().any(|line| line == "WARN socks_read"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line == "DEBUG socks_negotiate"),
+            "{lines:?}"
+        );
+    }
 }

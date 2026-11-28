@@ -494,6 +494,17 @@ impl TunnelRunner for RusshTunnelRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::key_loader::log_capture::{capture, run};
+
+    #[test]
+    fn should_log_info_when_stopping_all_tunnels_of_unknown_connection() {
+        let runner = RusshTunnelRunner::new(RusshTransport::new());
+        let lines = capture(|| run(runner.stop_connection(ConnectionId::new(404))));
+        assert!(
+            lines.iter().any(|line| line == "INFO stop_connection"),
+            "{lines:?}"
+        );
+    }
 
     #[test]
     fn should_fail_accept_loop_when_fifty_consecutive_accepts_fail() {

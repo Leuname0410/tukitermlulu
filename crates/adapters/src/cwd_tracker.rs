@@ -298,4 +298,17 @@ mod tests {
     fn should_normalize_windows_drive_when_uri_has_host() {
         assert_path(b"\x1b]7;file://host/c:/x\x07", "/C:/x");
     }
+
+    #[test]
+    fn should_log_warn_when_osc7_payload_cannot_be_decoded() {
+        use crate::key_loader::log_capture::capture;
+        let lines = capture(|| {
+            let mut tracker = Osc7Tracker::new();
+            assert_eq!(tracker.feed(b"\x1b]7;file:///tmp/%ZZ\x07"), None);
+        });
+        assert!(
+            lines.iter().any(|line| line == "WARN osc7_decode"),
+            "{lines:?}"
+        );
+    }
 }
