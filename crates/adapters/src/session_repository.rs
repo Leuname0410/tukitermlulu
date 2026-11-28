@@ -2,6 +2,7 @@
 //!
 //! La conexión se protege con un `std::sync::Mutex` que solo se bloquea dentro de `spawn_blocking`.
 
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -9,8 +10,9 @@ use rusqlite::{ErrorCode, Params, Row, Statement, params};
 use tuki_core::auth::{AuthMethod, KeyRef};
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::port_errors::RepositoryError;
-use tuki_core::ports::SessionRepository;
+use tuki_core::ports::{SessionRepository, TunnelRepository};
 use tuki_core::session::{Folder, FolderId, Session, SessionId};
+use tuki_core::tunnel::{BindAddress, RemoteBind, TunnelId, TunnelKind, TunnelSpec};
 
 /// Esquema versionado: el índice del array es `PRAGMA user_version`.
 const MIGRATIONS: &[&str] = &[
@@ -32,6 +34,20 @@ const MIGRATIONS: &[&str] = &[
         folder INTEGER NULL REFERENCES folders(id) ON DELETE SET NULL
      );",
     "ALTER TABLE sessions ADD COLUMN shell_integration INTEGER NOT NULL DEFAULT 1;",
+    "CREATE TABLE tunnels (
+         id INTEGER PRIMARY KEY,
+         session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+         name TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         bind_address TEXT,
+         bind_port INTEGER,
+         remote_bind TEXT,
+         remote_port INTEGER,
+         target_host TEXT,
+         target_port INTEGER,
+         allow_lan INTEGER NOT NULL,
+         auto_start INTEGER NOT NULL
+      );",
 ];
 
 /// Columnas de una sesión, en el orden esperado por `session_from_row`.
@@ -42,6 +58,12 @@ const UPSERT_SESSION: &str = "INSERT INTO sessions (id, name, hostname, port, us
 
 /// Inserción o actualización de una carpeta.
 const UPSERT_FOLDER: &str = "INSERT INTO folders (id, name, parent) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name, parent=excluded.parent";
+
+/// Columnas de un túnel, en el orden esperado por `tunnel_from_row`.
+const TUNNEL_COLUMNS: &str = "id, session_id, name, kind, bind_address, bind_port, remote_bind, remote_port, target_host, target_port, allow_lan, auto_start";
+
+/// Inserción o actualización de un túnel; nunca incluye credenciales.
+const UPSERT_TUNNEL: &str = "INSERT INTO tunnels (id, session_id, name, kind, bind_address, bind_port, remote_bind, remote_port, target_host, target_port, allow_lan, auto_start) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id, name=excluded.name, kind=excluded.kind, bind_address=excluded.bind_address, bind_port=excluded.bind_port, remote_bind=excluded.remote_bind, remote_port=excluded.remote_port, target_host=excluded.target_host, target_port=excluded.target_port, allow_lan=excluded.allow_lan, auto_start=excluded.auto_start";
 
 /// Repositorio de sesiones y carpetas sobre una conexión SQLite compartida.
 #[derive(Clone)]
@@ -204,10 +226,136 @@ impl SessionRepository for SqliteSessionRepository {
     }
 }
 
+impl TunnelRepository for SqliteSessionRepository {
+    async fn next_tunnel_id(&self) -> Result<TunnelId, RepositoryError> {
+        self.run(|conn| next_id(conn, "tunnels").map(TunnelId::new))
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(event = "repository", operation = "next_tunnel_id", result = ?error);
+            })
+    }
+
+    async fn list_tunnels(
+        &self,
+        session: Option<SessionId>,
+    ) -> Result<Vec<TunnelSpec>, RepositoryError> {
+        let session_id = session.map(|id| id_to_db(id.get())).transpose()?;
+        let sql = if session_id.is_some() {
+            format!("SELECT {TUNNEL_COLUMNS} FROM tunnels WHERE session_id = ?1 ORDER BY id")
+        } else {
+            format!("SELECT {TUNNEL_COLUMNS} FROM tunnels ORDER BY id")
+        };
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(&sql).map_err(map_db)?;
+            match session_id {
+                Some(id) => fetch(&mut stmt, params![id], tunnel_from_row),
+                None => fetch(&mut stmt, [], tunnel_from_row),
+            }
+        })
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(event = "repository", operation = "list_tunnels", session = ?session, result = ?error);
+        })
+    }
+
+    async fn save_tunnel(&self, tunnel: &TunnelSpec) -> Result<(), RepositoryError> {
+        let tunnel = tunnel.clone();
+        let id = tunnel.id.get();
+        self.run(move |conn| {
+            let (kind, bind_address, bind_port, remote_bind, remote_port, target_host, target_port) =
+                match &tunnel.kind {
+                    TunnelKind::Local {
+                        bind,
+                        bind_port: local_port,
+                        target_host,
+                        target_port,
+                    } => (
+                        "local",
+                        Some(bind.get().to_string()),
+                        Some(i64::from(local_port.get())),
+                        None,
+                        None,
+                        Some(target_host.as_str().to_owned()),
+                        Some(i64::from(target_port.get())),
+                    ),
+                    TunnelKind::Remote {
+                        remote_bind,
+                        remote_port,
+                        target_host,
+                        target_port,
+                    } => (
+                        "remote",
+                        None,
+                        None,
+                        Some(remote_bind.as_str().to_owned()),
+                        remote_port.map(|port| i64::from(port.get())),
+                        Some(target_host.as_str().to_owned()),
+                        Some(i64::from(target_port.get())),
+                    ),
+                    TunnelKind::Dynamic { bind, bind_port } => (
+                        "dynamic",
+                        Some(bind.get().to_string()),
+                        Some(i64::from(bind_port.get())),
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                };
+            conn.execute(
+                UPSERT_TUNNEL,
+                params![
+                    id_to_db(tunnel.id.get())?,
+                    id_to_db(tunnel.session.get())?,
+                    tunnel.name,
+                    kind,
+                    bind_address,
+                    bind_port,
+                    remote_bind,
+                    remote_port,
+                    target_host,
+                    target_port,
+                    i64::from(tunnel.allow_lan),
+                    i64::from(tunnel.auto_start),
+                ],
+            )
+            .map_err(map_db)?;
+            Ok(())
+        })
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(event = "repository", operation = "save_tunnel", tunnel = id, result = ?error);
+        })
+    }
+
+    async fn delete_tunnel(&self, id: TunnelId) -> Result<(), RepositoryError> {
+        let db_id = id_to_db(id.get())?;
+        self.run(move |conn| {
+            let changed = conn
+                .execute("DELETE FROM tunnels WHERE id = ?1", params![db_id])
+                .map_err(map_db)?;
+            if changed == 0 {
+                Err(RepositoryError::NotFound)
+            } else {
+                Ok(())
+            }
+        })
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(event = "repository", operation = "delete_tunnel", tunnel = id.get(), result = ?error);
+        })
+    }
+}
+
 /// Activa las claves foráneas y deja el esquema al día.
 fn initialize(conn: &mut rusqlite::Connection) -> Result<(), RepositoryError> {
-    conn.execute_batch("PRAGMA foreign_keys = ON")
+    let enabled: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
         .map_err(map_db)?;
+    if enabled == 0 {
+        conn.execute_batch("PRAGMA foreign_keys = ON")
+            .map_err(map_db)?;
+    }
     migrate(conn)
 }
 
@@ -232,10 +380,12 @@ fn migrate(conn: &mut rusqlite::Connection) -> Result<(), RepositoryError> {
 
 /// Traduce errores de SQLite sin exponer SQL ni valores.
 fn map_db(error: rusqlite::Error) -> RepositoryError {
-    match error.sqlite_error_code() {
+    let result = match error.sqlite_error_code() {
         Some(ErrorCode::ConstraintViolation) => RepositoryError::Conflict,
         _ => RepositoryError::Io,
-    }
+    };
+    tracing::warn!(event = "repository", operation = "sqlite", result = ?result);
+    result
 }
 
 fn id_to_db(value: u64) -> Result<i64, RepositoryError> {
@@ -321,6 +471,92 @@ fn session_from_row(row: &Row<'_>) -> Result<Session, RepositoryError> {
     Session::new(id, &name, host, auth, folder)
         .map(|session| session.with_shell_integration(as_bool(shell_integration)))
         .map_err(|_| RepositoryError::Io)
+}
+
+/// Reconstruye un túnel revalidando la fila; nunca incluye su contenido en el error.
+fn tunnel_from_row(row: &Row<'_>) -> Result<TunnelSpec, RepositoryError> {
+    let raw_id: i64 = row.get(0).map_err(map_db)?;
+    let id = id_from_db(raw_id).inspect_err(|&error| {
+        tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = raw_id, result = ?error);
+    })?;
+    let spec = (|| -> Result<TunnelSpec, RepositoryError> {
+        let port_value = |value: i64| -> Result<Port, RepositoryError> {
+            Port::new(u16::try_from(value).map_err(|_| RepositoryError::Io)?)
+                .map_err(|_| RepositoryError::Io)
+        };
+        let required_port = |value: Option<i64>| -> Result<Port, RepositoryError> {
+            port_value(value.ok_or(RepositoryError::Io)?)
+        };
+        let bind_value = |value: Option<String>| -> Result<BindAddress, RepositoryError> {
+            let ip = value
+                .ok_or(RepositoryError::Io)?
+                .parse::<IpAddr>()
+                .map_err(|_| RepositoryError::Io)?;
+            Ok(BindAddress::new(ip))
+        };
+        let target = |host: Option<String>, port: Option<i64>| {
+            let host = Hostname::new(&host.ok_or(RepositoryError::Io)?)
+                .map_err(|_| RepositoryError::Io)?;
+            Ok((host, required_port(port)?))
+        };
+
+        let session = SessionId::new(id_from_db(row.get::<_, i64>(1).map_err(map_db)?)?);
+        let name: String = row.get(2).map_err(map_db)?;
+        let kind: String = row.get(3).map_err(map_db)?;
+        let bind: Option<String> = row.get(4).map_err(map_db)?;
+        let bind_port: Option<i64> = row.get(5).map_err(map_db)?;
+        let remote_bind: Option<String> = row.get(6).map_err(map_db)?;
+        let remote_port: Option<i64> = row.get(7).map_err(map_db)?;
+        let target_host: Option<String> = row.get(8).map_err(map_db)?;
+        let target_port: Option<i64> = row.get(9).map_err(map_db)?;
+        let allow_lan = as_bool(row.get::<_, i64>(10).map_err(map_db)?);
+        let auto_start = as_bool(row.get::<_, i64>(11).map_err(map_db)?);
+
+        let direction = match kind.as_str() {
+            "local" => {
+                let (host, port) = target(target_host, target_port)?;
+                TunnelKind::local(
+                    bind_value(bind)?,
+                    required_port(bind_port)?,
+                    host.as_str(),
+                    port,
+                )
+                .map_err(|_| RepositoryError::Io)?
+            }
+            "remote" => {
+                let bind = match remote_bind.as_deref() {
+                    Some("localhost") => RemoteBind::Localhost,
+                    Some("") => RemoteBind::AllInterfaces,
+                    _ => return Err(RepositoryError::Io),
+                };
+                let (host, port) = target(target_host, target_port)?;
+                TunnelKind::remote(
+                    bind,
+                    remote_port.map(port_value).transpose()?,
+                    host.as_str(),
+                    port,
+                )
+                .map_err(|_| RepositoryError::Io)?
+            }
+            "dynamic" => TunnelKind::Dynamic {
+                bind: bind_value(bind)?,
+                bind_port: required_port(bind_port)?,
+            },
+            _ => return Err(RepositoryError::Io),
+        };
+        TunnelSpec::new(
+            TunnelId::new(id),
+            session,
+            &name,
+            direction,
+            allow_lan,
+            auto_start,
+        )
+        .map_err(|_| RepositoryError::Io)
+    })();
+    spec.inspect_err(|&error| {
+        tracing::warn!(event = "repository", operation = "tunnel_from_row", tunnel = id, result = ?error);
+    })
 }
 
 #[cfg(test)]

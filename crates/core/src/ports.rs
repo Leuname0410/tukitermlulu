@@ -396,6 +396,26 @@ pub trait SessionRepository: Send + Sync {
     ) -> impl Future<Output = Result<(), RepositoryError>> + Send;
 }
 
+/// Persistencia de túneles ligados a una sesión, con borrado en cascada.
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
+pub trait TunnelRepository: Send + Sync {
+    fn next_tunnel_id(&self) -> impl Future<Output = Result<TunnelId, RepositoryError>> + Send;
+    /// Lista los túneles de una sesión, o todos cuando no se indica sesión.
+    fn list_tunnels(
+        &self,
+        session: Option<SessionId>,
+    ) -> impl Future<Output = Result<Vec<TunnelSpec>, RepositoryError>> + Send;
+    /// Inserta o actualiza el túnel.
+    fn save_tunnel(
+        &self,
+        tunnel: &TunnelSpec,
+    ) -> impl Future<Output = Result<(), RepositoryError>> + Send;
+    fn delete_tunnel(
+        &self,
+        id: TunnelId,
+    ) -> impl Future<Output = Result<(), RepositoryError>> + Send;
+}
+
 /// Parser incremental de OSC 7 que sigue el directorio de trabajo remoto.
 #[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
 pub trait CwdTracker: Send {
