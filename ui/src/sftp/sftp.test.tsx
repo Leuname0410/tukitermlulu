@@ -6,10 +6,11 @@ import { SftpSidebar } from "./SftpSidebar";
 import { formatSize, parentPath, sortEntries } from "./sidebarModel";
 import { toCssPoint } from "./useFileDrop";
 
-const { enqueueUpload, onFileDrop, onTransfers } = vi.hoisted(() => ({
+const { enqueueUpload, onFileDrop, onTransfers, logUiError } = vi.hoisted(() => ({
   enqueueUpload: vi.fn(),
   onFileDrop: vi.fn(),
   onTransfers: vi.fn(),
+  logUiError: vi.fn<(scope: string, error: unknown) => void>(),
 }));
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -19,6 +20,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     enqueueUpload,
     onFileDrop,
     onTransfers,
+    logUiError,
     sftpHome: vi.fn(),
     sftpList: vi.fn(),
   };
@@ -148,6 +150,7 @@ describe("SftpSidebar", () => {
     enqueueUpload.mockReset().mockResolvedValue(1);
     onFileDrop.mockReset().mockResolvedValue(() => {});
     onTransfers.mockReset().mockResolvedValue(() => {});
+    logUiError.mockReset();
     dpr(1);
   });
 
@@ -166,6 +169,15 @@ describe("SftpSidebar", () => {
     const grid = screen.getByRole("grid");
     expect(rows(grid)[1]).toContain("docs");
     expect(rows(grid)[2]).toContain("file2");
+  });
+
+  it("should log and report when the home lookup fails", async () => {
+    const error: CommandError = { kind: "io", message: "Sin home" };
+    vi.mocked(sftpHome).mockRejectedValueOnce(error);
+    render(<SftpSidebar connectionId={1} />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Sin home");
+    expect(logUiError).toHaveBeenCalledWith("sftp.home", error);
   });
 
   it("should list the external path without calling sftpHome when path is provided", async () => {
@@ -258,6 +270,7 @@ describe("SftpSidebar", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Sin permiso");
     expect(screen.getByText("docs")).toBeTruthy();
     expect(screen.getByText("notes.txt")).toBeTruthy();
+    expect(logUiError).toHaveBeenCalledWith("sftp.list", error);
   });
 
   it("should invert the order when clicking Tamaño twice", async () => {
@@ -394,6 +407,7 @@ describe("SftpSidebar file drops", () => {
     enqueueUpload.mockReset().mockResolvedValue(1);
     onFileDrop.mockReset().mockResolvedValue(() => {});
     onTransfers.mockReset().mockResolvedValue(() => {});
+    logUiError.mockReset();
     dpr(1);
   });
 
@@ -444,12 +458,14 @@ describe("SftpSidebar file drops", () => {
   });
 
   it("should show the error and keep enqueueing the other files when one upload fails", async () => {
-    enqueueUpload.mockRejectedValueOnce(new Error("No se pudo subir a.txt")).mockResolvedValue(2);
+    const cause = new Error("No se pudo subir a.txt");
+    enqueueUpload.mockRejectedValueOnce(cause).mockResolvedValue(2);
     await subscribed();
     sidebarRect(200, 100);
     act(() => dropHandler()({ kind: "drop", paths: ["a.txt", "b.txt"], x: 50, y: 50 }));
     await waitFor(() => expect(enqueueUpload).toHaveBeenCalledTimes(2));
     expect((await screen.findByRole("alert")).textContent).toContain("No se pudo subir a.txt");
+    expect(logUiError).toHaveBeenCalledWith("sftp.enqueueUpload", cause);
   });
 
   it("should warn when the backend rejects a dropped folder", async () => {

@@ -144,6 +144,7 @@ const mocks = vi.hoisted(() => {
 const apiMocks = vi.hoisted(() => ({
   writes: [] as Array<{ channelId: number; data: Uint8Array }>,
   resizes: [] as Array<{ channelId: number; rows: number; cols: number }>,
+  logUiError: vi.fn<(scope: string, error: unknown) => void>(),
 }));
 
 vi.mock("@xterm/xterm", () => ({ Terminal: mocks.FakeTerminal }));
@@ -156,6 +157,7 @@ vi.mock("../lib/api", () => ({
   terminalResize: async (channelId: number, rows: number, cols: number): Promise<void> => {
     apiMocks.resizes.push({ channelId, rows, cols });
   },
+  logUiError: apiMocks.logUiError,
 }));
 
 const silentSource: TerminalSource = { attach: () => () => {} };
@@ -184,6 +186,7 @@ beforeEach(() => {
   mocks.size = { rows: 24, cols: 80 };
   apiMocks.writes.length = 0;
   apiMocks.resizes.length = 0;
+  apiMocks.logUiError.mockReset();
   vi.stubGlobal("ResizeObserver", mocks.FakeResizeObserver);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -353,6 +356,7 @@ describe("TerminalView", () => {
     expect(screen.getByRole("region", { name: "Terminal" })).toBeTruthy();
     expect(lastTerminal().addons).toContain("fit");
     expect(lastTerminal().addons).not.toContain("webgl");
+    expect(apiMocks.logUiError).toHaveBeenCalledWith("terminal.webgl", expect.any(Error));
   });
 
   it("should resize the PTY to the fitted size when the terminal mounts", () => {

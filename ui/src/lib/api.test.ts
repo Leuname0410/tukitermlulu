@@ -277,6 +277,7 @@ describe("typed terminal api", () => {
   });
 
   it("should deliver cwd changes and discard malformed messages when channel messages arrive", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
     vi.mocked(invoke).mockResolvedValueOnce({
       kind: "connected",
       connection_id: 1,
@@ -295,6 +296,10 @@ describe("typed terminal api", () => {
       channel.onmessage?.(malformed);
     }
     expect(onCwd).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("log_ui_error", {
+      scope: "terminal.onCwd",
+      message: expect.any(String),
+    });
   });
 
   it("should ignore cwd messages when no handler is provided", async () => {
@@ -611,6 +616,7 @@ describe("typed terminal api", () => {
   });
 
   it("should deliver only well-formed transfer events when listening", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
     const unlisten = vi.fn();
     vi.mocked(listen).mockResolvedValueOnce(unlisten);
     const listener = vi.fn<(jobs: TransferDto[]) => void>();
@@ -629,6 +635,10 @@ describe("typed terminal api", () => {
     handler({ payload: { ...transferRaw, direction: "sideways" } });
     handler({ payload: null });
     expect(listener).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("log_ui_error", {
+      scope: "transfers.parse",
+      message: expect.any(String),
+    });
 
     unsubscribe();
     expect(unlisten).toHaveBeenCalledTimes(1);

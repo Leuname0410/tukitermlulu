@@ -4,9 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ConnectTarget, type Tab, type TabAction, tabsReducer } from "./tabState";
 import { createTabController } from "./tabController";
 
+const { logUiError } = vi.hoisted(() => ({
+  logUiError: vi.fn<(scope: string, error: unknown) => void>(),
+}));
+
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
-  return { ...actual, connect: vi.fn(), disconnect: vi.fn(), closeTab: vi.fn() };
+  return { ...actual, connect: vi.fn(), disconnect: vi.fn(), closeTab: vi.fn(), logUiError };
 });
 
 const size = { rows: 24, cols: 80 };
@@ -136,6 +140,7 @@ describe("createTabController", () => {
     vi.mocked(connect).mockReset();
     vi.mocked(disconnect).mockReset();
     vi.mocked(closeTab).mockReset();
+    logUiError.mockReset();
     vi.mocked(connect).mockResolvedValue({ kind: "connected", connectionId: 3, channelId: 4 });
     vi.mocked(disconnect).mockResolvedValue(undefined);
     vi.mocked(closeTab).mockResolvedValue(undefined);
@@ -172,6 +177,7 @@ describe("createTabController", () => {
       { type: "connecting", id: 7 },
       { type: "failed", id: 7, error },
     ]);
+    expect(logUiError).toHaveBeenCalledWith("tabs.connect", error);
   });
 
   it("should dispatch failed with an io error when the rejection is not a command error", async () => {

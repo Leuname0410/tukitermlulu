@@ -312,4 +312,17 @@ describe("TransferList", () => {
     render(<SftpSidebar connectionId={1} />);
     expect(await screen.findByRole("region", { name: "Transferencias" })).toBeTruthy();
   });
+
+  it("should log and report when a transfer action fails", async () => {
+    const error = new Error("fallo al cancelar");
+    mocks.cancelTransfer.mockRejectedValueOnce(error);
+    const onError = vi.fn();
+    render(<TransferList onError={onError} />);
+    act(() => transferHandler()([running()]));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(mocks.logUiError).toHaveBeenCalledWith("transfers.action", error));
+    expect(onError).toHaveBeenCalledWith("fallo al cancelar");
+  });
 });
