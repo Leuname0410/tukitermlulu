@@ -1,16 +1,22 @@
 #![cfg(feature = "integration")]
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, copy};
 use tokio::net::{TcpListener, TcpStream};
-use tuki_adapters::{ssh_transport::RusshTransport, tunnel_runner::RusshTunnelRunner};
+use tuki_adapters::{
+    ssh_transport::{ForwardRegistry, RusshTransport},
+    tunnel_runner::RusshTunnelRunner,
+};
 use tuki_core::{
     host::{Host, Hostname, Port, Username},
     port_errors::TunnelError,
     ports::{ConnectionId, Credential, SecretString, SshTransport, TunnelEvents, TunnelRunner},
     session::SessionId,
-    tunnel::{BindAddress, TunnelId, TunnelKind, TunnelSpec, TunnelStats, TunnelStatus},
+    tunnel::{
+        BindAddress, RemoteBind, TunnelId, TunnelKind, TunnelSpec, TunnelStats, TunnelStatus,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +91,61 @@ fn local(id: u64, port: u16) -> TunnelSpec {
         true,
     )
     .unwrap()
+}
+fn remote(id: u64, port: u16, echo_port: u16) -> TunnelSpec {
+    let kind = TunnelKind::remote(
+        RemoteBind::Localhost,
+        Port::new(port).unwrap(),
+        "127.0.0.1",
+        Port::new(echo_port).unwrap(),
+    )
+    .unwrap();
+    TunnelSpec::new(
+        TunnelId::new(id),
+        SessionId::new(7),
+        "web",
+        kind,
+        false,
+        true,
+    )
+    .unwrap()
+}
+// `Port` valida 1..=65535; el caso `remote_port == 0` se construye solo en tests.
+fn zero_port() -> Port {
+    unsafe { std::mem::transmute::<u16, Port>(0) }
+}
+async fn echo_server() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let (mut reader, mut writer) = stream.split();
+                let _ = copy(&mut reader, &mut writer).await;
+            });
+        }
+    });
+    port
+}
+fn nc_command(port: u16) -> String {
+    format!("printf ping | nc -w 2 127.0.0.1 {port}")
+}
+fn listening_ports(output: &[u8]) -> HashSet<u16> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() < 4 || fields[3] != "0A" {
+                return None;
+            }
+            let (_, raw) = fields[1].split_once(':')?;
+            u16::from_str_radix(raw, 16).ok()
+        })
+        .collect()
 }
 async fn banner(port: u16) -> Vec<u8> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -178,4 +239,72 @@ async fn should_stop_all_tunnels_when_connection_is_closed() {
     let records = fake.0.lock().unwrap();
     assert!(has_status(&records, first, TunnelStatus::Stopped));
     assert!(has_status(&records, second, TunnelStatus::Stopped));
+}
+
+#[test]
+fn should_reject_lookup_when_forward_is_unregistered() {
+    let registry = ForwardRegistry::default();
+    assert!(registry.resolve("127.0.0.1", 45000).is_none());
+}
+
+#[tokio::test]
+async fn should_echo_and_report_stats_when_starting_a_remote_tunnel() {
+    let id = TunnelId::new(11);
+    let echo_port = echo_server().await;
+    let remote_port = free_port().await;
+    let (transport, conn) = authenticated().await;
+    let fake = Fake::default();
+    let runner = RusshTunnelRunner::new(transport.clone());
+    runner
+        .start(
+            conn,
+            &remote(id.get(), remote_port, echo_port),
+            Arc::new(fake.clone()),
+        )
+        .await
+        .unwrap();
+
+    let output = transport.exec(conn, &nc_command(remote_port)).await.unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ping");
+
+    runner.stop(id).await.unwrap();
+    let records = fake.0.lock().unwrap().clone();
+    assert!(has_status(&records, id, TunnelStatus::Active));
+    assert!(has_status(&records, id, TunnelStatus::Stopped));
+    let stats = stats_of(&records, id);
+    assert!(stats.bytes_in > 0 && stats.connections > 0);
+
+    let after = transport.exec(conn, &nc_command(remote_port)).await.unwrap();
+    assert!(after.status != Some(0) || after.stdout.is_empty());
+}
+
+#[tokio::test]
+async fn should_assign_and_echo_when_remote_port_is_zero() {
+    let id = TunnelId::new(12);
+    let echo_port = echo_server().await;
+    let (transport, conn) = authenticated().await;
+    let before = listening_ports(&transport.exec(conn, "cat /proc/net/tcp").await.unwrap().stdout);
+    let fake = Fake::default();
+    let runner = RusshTunnelRunner::new(transport.clone());
+    let mut spec = remote(id.get(), 1, echo_port);
+    if let TunnelKind::Remote { remote_port, .. } = &mut spec.kind {
+        *remote_port = zero_port();
+    } else {
+        panic!("la especificación debe ser remota");
+    }
+    runner.start(conn, &spec, Arc::new(fake.clone())).await.unwrap();
+
+    let after = listening_ports(&transport.exec(conn, "cat /proc/net/tcp").await.unwrap().stdout);
+    let mut assigned: Vec<u16> = after.difference(&before).copied().collect();
+    assigned.sort_unstable();
+    let port = *assigned.first().expect("el servidor debió asignar un puerto");
+    let output = transport.exec(conn, &nc_command(port)).await.unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ping");
+
+    runner.stop(id).await.unwrap();
+    assert!(has_status(
+        &fake.0.lock().unwrap(),
+        id,
+        TunnelStatus::Stopped
+    ));
 }
