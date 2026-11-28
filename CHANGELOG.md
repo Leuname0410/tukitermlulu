@@ -19,7 +19,7 @@ Primera versión beta funcional de tukitermlulu, cliente SSH/SFTP de escritorio 
 
 ### Seguridad
 - Verificación TOFU de la huella del host con diálogo y confirmación explícita de «Reconectar y confiar».
-- Contraseñas en el keyring del SO; passphrases y llaves solo en memoria, borradas con `zeroize`.
+- Contraseñas en el keyring del SO solo si se marca «Recordar»; passphrases solo en memoria, borradas con zeroize; las llaves importadas se copian a la carpeta de datos de la app.
 - Logs sin secretos, con guardias automáticas que fallan el gate si un error se captura sin registrar.
 - CSP estricta que permite únicamente el IPC local.
 - Túneles en loopback por defecto: exponerlos a la LAN requiere una acción explícita.

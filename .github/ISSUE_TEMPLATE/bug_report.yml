@@ -1,0 +1,64 @@
+name: Informe de error
+description: Reporta un fallo reproducible de tukitermlulu.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **No pegues contraseñas, passphrases ni llaves privadas.**
+
+        Si es una vulnerabilidad de seguridad, usa los GitHub Security Advisories privados del repositorio, nunca un issue público.
+  - type: input
+    id: version
+    attributes:
+      label: Versión
+      description: Por ejemplo, 0.1.0-beta.1.
+      placeholder: 0.1.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operativo
+      description: Windows, macOS o Linux.
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: error-code
+    attributes:
+      label: Código de error
+      description: Opcional. Formato `Error NNNNN` (por ejemplo, `Error 31002`).
+      placeholder: Error NNNNN
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducir
+      description: Pasos numerados y, si aplica, la configuración de la sesión sin secretos.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamiento esperado
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Comportamiento obtenido
+    validations:
+      required: true
+  - type: checkboxes
+    id: diagnostics
+    attributes:
+      label: Diagnóstico
+      options:
+        - label: Adjunto el diagnóstico exportado (Ayuda → Exportar diagnóstico)
+          required: false

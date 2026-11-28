@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Seguridad: reportar una vulnerabilidad"
+    url: https://github.com/Leuname0410/tukitermlulu/security/advisories/new
+    about: Reporta vulnerabilidades en privado con GitHub Security Advisories; nunca abras un issue público.

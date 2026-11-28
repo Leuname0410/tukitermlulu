@@ -1,0 +1,31 @@
+name: Sugerencia de mejora
+description: Propón una funcionalidad nueva para tukitermlulu.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **No pegues contraseñas, passphrases ni llaves privadas.**
+
+        Si es una vulnerabilidad de seguridad, usa los [GitHub Security Advisories privados](https://github.com/Leuname0410/tukitermlulu/security/advisories/new), nunca un issue público.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema o necesidad
+      description: Qué te gustaría que hiciera la app y por qué.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Cómo te gustaría que funcionara.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+    validations:
+      required: false

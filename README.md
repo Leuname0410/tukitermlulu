@@ -2,6 +2,8 @@
 
 Open-source SSH/SFTP desktop client inspired by MobaXterm, built with Tauri.
 
+Historial de versiones: [CHANGELOG.md](CHANGELOG.md).
+
 [![CI](https://github.com/Leunami0410/tukitermlulu/actions/workflows/ci.yml/badge.svg)](https://github.com/Leuname0410/tukitermlulu/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
@@ -36,6 +38,7 @@ The codebase follows a hexagonal architecture: `core` holds the domain and the p
 
 ## Security
 
+- La política de reporte y el alcance están en [SECURITY.md](SECURITY.md).
 - Passwords are stored only in the operating system keyring; passphrases live in backend memory for the lifetime of a tab and are never persisted.
 - The host fingerprint is verified before any credential is sent.
 - Passwords, passphrases and private keys are wrapped in `Zeroizing`/`SecretString`.
