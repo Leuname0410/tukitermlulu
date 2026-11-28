@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, copy};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy};
 use tokio::net::{TcpListener, TcpStream};
 use tuki_adapters::{
     ssh_transport::{ForwardRegistry, RusshTransport},
@@ -104,6 +104,40 @@ fn local(id: u64, port: u16) -> TunnelSpec {
         true,
     )
     .unwrap()
+}
+fn dynamic(id: u64, port: u16) -> TunnelSpec {
+    let kind = TunnelKind::Dynamic {
+        bind: BindAddress::loopback(),
+        bind_port: Port::new(port).unwrap(),
+    };
+    TunnelSpec::new(
+        TunnelId::new(id),
+        SessionId::new(7),
+        "socks",
+        kind,
+        false,
+        true,
+    )
+    .unwrap()
+}
+/// Negocia sin autenticación y devuelve el código REP respondido al CONNECT.
+async fn socks_connect(proxy: u16, target_port: u16) -> (u8, TcpStream) {
+    let mut stream = TcpStream::connect(("127.0.0.1", proxy)).await.unwrap();
+    stream.write_all(&[5, 1, 0]).await.unwrap();
+    let mut method = [0_u8; 2];
+    stream.read_exact(&mut method).await.unwrap();
+    assert_eq!(method, [5, 0]);
+    let mut request = vec![5, 1, 0, 1, 127, 0, 0, 1];
+    request.extend_from_slice(&target_port.to_be_bytes());
+    stream.write_all(&request).await.unwrap();
+    let mut reply = [0_u8; 4];
+    stream.read_exact(&mut reply).await.unwrap();
+    let rep = reply[1];
+    if rep == 0 {
+        let mut bound = [0_u8; 6];
+        stream.read_exact(&mut bound).await.unwrap();
+    }
+    (rep, stream)
 }
 fn remote(id: u64, port: Option<u16>, echo_port: u16) -> TunnelSpec {
     let kind = TunnelKind::remote(
@@ -335,4 +369,49 @@ async fn should_assign_and_echo_when_remote_port_is_zero() {
         id,
         TunnelStatus::Stopped
     ));
+}
+
+#[tokio::test]
+async fn should_reach_ssh_and_report_stats_when_starting_a_dynamic_tunnel() {
+    let id = TunnelId::new(21);
+    let port = free_port().await;
+    let (transport, conn) = authenticated().await;
+    let fake = Fake::default();
+    let runner = RusshTunnelRunner::new(transport);
+    runner
+        .start(conn, &dynamic(id.get(), port), Arc::new(fake.clone()))
+        .await
+        .unwrap();
+
+    let (rep, mut stream) = socks_connect(port, 22).await;
+    assert_eq!(rep, 0);
+    let mut buffer = [0_u8; 128];
+    let read = stream.read(&mut buffer).await.unwrap();
+    assert!(String::from_utf8_lossy(&buffer[..read]).starts_with("SSH-2.0"));
+    drop(stream);
+
+    let stats = wait_stats(&fake, id).await;
+    assert!(stats.connections > 0 && stats.bytes_in > 0);
+    runner.stop(id).await.unwrap();
+    assert!(has_status(
+        &fake.0.lock().unwrap(),
+        id,
+        TunnelStatus::Active
+    ));
+}
+
+#[tokio::test]
+async fn should_reply_failure_when_dynamic_target_refuses_the_connection() {
+    let id = TunnelId::new(22);
+    let port = free_port().await;
+    let (transport, conn) = authenticated().await;
+    let runner = RusshTunnelRunner::new(transport);
+    runner
+        .start(conn, &dynamic(id.get(), port), Arc::new(Fake::default()))
+        .await
+        .unwrap();
+
+    let (rep, _) = socks_connect(port, 1).await;
+    assert_ne!(rep, 0);
+    runner.stop(id).await.unwrap();
 }
