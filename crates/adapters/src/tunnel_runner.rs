@@ -213,7 +213,12 @@ impl TunnelRunner for RusshTunnelRunner {
             };
             let port = self
                 .transport
-                .tcpip_forward(conn, remote_bind.as_str(), remote_port.get(), entry)
+                .tcpip_forward(
+                    conn,
+                    remote_bind.as_str(),
+                    remote_port.map_or(0, |port| port.get()),
+                    entry,
+                )
                 .await?;
             events.status(spec.id, TunnelStatus::Active);
             tracing::info!(

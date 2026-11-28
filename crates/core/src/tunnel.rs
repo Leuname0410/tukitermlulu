@@ -65,7 +65,8 @@ pub enum TunnelKind {
     },
     Remote {
         remote_bind: RemoteBind,
-        remote_port: Port,
+        /// `None` significa que el servidor SSH asigna el puerto (se envía 0).
+        remote_port: Option<Port>,
         target_host: Hostname,
         target_port: Port,
     },
@@ -89,10 +90,10 @@ impl TunnelKind {
             target_port,
         })
     }
-    /// Crea un reenvío remoto validando el destino.
+    /// Crea un reenvío remoto validando el destino; `None` pide un puerto libre al servidor.
     pub fn remote(
         remote_bind: RemoteBind,
-        remote_port: Port,
+        remote_port: Option<Port>,
         target_host: &str,
         target_port: Port,
     ) -> Result<Self, DomainError> {
