@@ -1,6 +1,6 @@
 //! Ocultación de la salida de la línea de integración hasta el marcador listo.
 
-use tuki_application::shell_integration::{READY_MARKER, READY_MARKER_ST};
+use tuki_core::shell::{READY_MARKER, READY_MARKER_ST};
 
 /// Máximo de bytes retenidos mientras esperamos el marcador (256 KiB).
 const MAX_BUFFER: usize = 256 * 1024;

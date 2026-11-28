@@ -6,12 +6,12 @@ use std::time::Duration;
 use tuki_adapters::cwd_tracker::Osc7Tracker;
 use tuki_adapters::echo_filter::EchoFilter;
 use tuki_adapters::ssh_transport::RusshTransport;
-use tuki_application::shell_integration::{PROBE_COMMAND, ShellKind, classify, integration_line};
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::ports::{
     ChannelId, Connected, Credential, CwdTracker, PtySink, PtySize, SecretString, SshTransport,
 };
 use tuki_core::remote_path::RemotePath;
+use tuki_core::shell::{PROBE_COMMAND, ShellKind, classify, integration_line};
 
 /// Salida visible y último cwd detectado por el tracker, que ve todos los bytes.
 #[derive(Clone)]

@@ -10,13 +10,13 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tuki_adapters::key_loader::RusshKeyLoader;
 use tuki_adapters::ssh_transport::RusshTransport;
-use tuki_application::shell_integration::{PROBE_COMMAND, ShellKind, classify};
 use tuki_core::auth::KeyRef;
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::port_errors::TransportError;
 use tuki_core::ports::{
     Connected, Credential, KeyLoader, PtySink, PtySize, SecretString, SshTransport,
 };
+use tuki_core::shell::{PROBE_COMMAND, ShellKind, classify};
 
 struct NoopSink;
 

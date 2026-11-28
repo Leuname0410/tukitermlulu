@@ -12,7 +12,12 @@ fn crate_manifests() -> Vec<(String, PathBuf)> {
         .expect("CARGO_MANIFEST_DIR debe tener directorio padre");
     ["core", "application", "adapters", "desktop"]
         .iter()
-        .map(|dir| (format!("tuki-{dir}"), crates_dir.join(dir).join("Cargo.toml")))
+        .map(|dir| {
+            (
+                format!("tuki-{dir}"),
+                crates_dir.join(dir).join("Cargo.toml"),
+            )
+        })
         .collect()
 }
 
@@ -53,11 +58,11 @@ fn edge_violations() -> Vec<String> {
     let mut violations = Vec::new();
     for (name, manifest) in crate_manifests() {
         for section in ["dependencies", "dev-dependencies"] {
+            let allowed = allowed_tuki_deps(&name);
             for dep in deps_in(&manifest, section) {
                 if !dep.starts_with("tuki-") {
                     continue;
                 }
-                let allowed = allowed_tuki_deps(&name);
                 if !allowed.contains(&dep.as_str()) {
                     violations.push(format!(
                         "{}: [{section}] declara {dep}; permitidos: {allowed:?}",
@@ -96,7 +101,14 @@ fn should_reject_unlisted_tuki_edges_when_reading_manifests() {
 fn should_keep_core_without_runtime_dependencies_when_reading_its_manifest() {
     let violations = forbidden_in(
         "tuki-core",
-        &["tokio", "tauri", "russh", "russh-sftp", "rusqlite", "keyring"],
+        &[
+            "tokio",
+            "tauri",
+            "russh",
+            "russh-sftp",
+            "rusqlite",
+            "keyring",
+        ],
     );
     assert!(
         violations.is_empty(),

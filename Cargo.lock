@@ -5776,7 +5776,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tuki-application",
  "tuki-core",
  "zeroize",
 ]
