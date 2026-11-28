@@ -23,6 +23,10 @@ pub enum DomainError {
     FolderCycle,
     #[error("PTY size dimensions must be greater than zero")]
     InvalidPtySize,
+    #[error("LAN bind requires allow_lan to be enabled")]
+    LanBindNotAllowed,
+    #[error("tunnel name must be 1 to 64 characters and trimmed")]
+    InvalidTunnelName,
 }
 
 #[cfg(test)]

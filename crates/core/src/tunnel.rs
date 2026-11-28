@@ -103,28 +103,15 @@ impl TunnelKind {
             target_port,
         })
     }
-    /// Valida el destino y que el bind no exponga la LAN sin permiso.
+    /// Valida que el bind no exponga la LAN sin permiso.
     fn validate(&self, allow_lan: bool) -> Result<(), DomainError> {
         match self {
-            Self::Local {
-                bind,
-                target_host,
-                target_port,
-                ..
-            } => {
-                check_bind(*bind, allow_lan)?;
-                check_target(target_host.as_str(), *target_port)
-            }
-            Self::Remote {
-                remote_bind,
-                target_host,
-                target_port,
-                ..
-            } => {
+            Self::Local { bind, .. } => check_bind(*bind, allow_lan),
+            Self::Remote { remote_bind, .. } => {
                 if *remote_bind == RemoteBind::AllInterfaces && !allow_lan {
-                    return Err(DomainError::InvalidHost);
+                    return Err(DomainError::LanBindNotAllowed);
                 }
-                check_target(target_host.as_str(), *target_port)
+                Ok(())
             }
             Self::Dynamic { bind, .. } => check_bind(*bind, allow_lan),
         }
@@ -133,16 +120,10 @@ impl TunnelKind {
 
 fn check_bind(bind: BindAddress, allow_lan: bool) -> Result<(), DomainError> {
     if !bind.is_loopback() && !allow_lan {
-        Err(DomainError::InvalidHost)
+        Err(DomainError::LanBindNotAllowed)
     } else {
         Ok(())
     }
-}
-
-fn check_target(host: &str, port: Port) -> Result<(), DomainError> {
-    Hostname::new(host)?;
-    Port::new(port.get())?;
-    Ok(())
 }
 
 /// Túnel configurado para una sesión.
@@ -167,7 +148,7 @@ impl TunnelSpec {
     ) -> Result<Self, DomainError> {
         let length = name.chars().count();
         if length == 0 || length > 64 || name.trim() != name {
-            return Err(DomainError::EmptyName);
+            return Err(DomainError::InvalidTunnelName);
         }
         kind.validate(allow_lan)?;
         Ok(Self {
