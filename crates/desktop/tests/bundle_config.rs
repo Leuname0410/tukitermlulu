@@ -147,3 +147,13 @@ fn should_call_pinned_tauri_cli_when_reading_release_workflow() {
     );
     assert!(workflow.contains("tauriScript: node ../../ui/node_modules/@tauri-apps/cli/tauri.js"));
 }
+
+#[test]
+fn should_pass_github_token_to_tauri_action_when_reading_release_workflow() {
+    let workflow = release_workflow();
+
+    assert!(
+        workflow.contains("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}"),
+        "jobs.build.env debe exponer GITHUB_TOKEN a tauri-action"
+    );
+}
