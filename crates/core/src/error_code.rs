@@ -248,4 +248,59 @@ mod tests {
             assert_eq!(code.value() / 100, code.module() as u32);
         }
     }
+
+    /// Toda variante conocida (y toda causa colapsada de un adaptador) debe estar en el catálogo.
+    #[test]
+    fn every_module_code_is_catalogued() {
+        use crate::error::DomainError;
+        use crate::port_errors::{
+            FsError, HostKeyError, KeyError, RepositoryError, SecretError, TransportError,
+            TransferError, TunnelError,
+        };
+        use crate::tunnel::TunnelFailure;
+        use std::collections::HashSet;
+
+        let catalogued: HashSet<ErrorCode> = catalog().into_iter().map(|(code, _)| code).collect();
+        let mut checked: Vec<(&str, ErrorCode)> = Vec::new();
+
+        macro_rules! from_examples {
+            ($($ty:ty),+ $(,)?) => {
+                $(checked.extend(<$ty>::examples().iter().map(|e| (stringify!($ty), e.code())));)+
+            };
+        }
+        from_examples!(
+            DomainError, TransportError, FsError, TransferError, KeyError, SecretError,
+            HostKeyError, RepositoryError, TunnelError, TunnelFailure,
+        );
+
+        checked.extend([
+            ("SFTP_OPEN_SESSION", SFTP_OPEN_SESSION),
+            ("SFTP_SHORT_READ", SFTP_SHORT_READ),
+            ("SFTP_STATUS", SFTP_STATUS),
+            ("KEYRING_UNAVAILABLE", KEYRING_UNAVAILABLE),
+            ("KEYRING_IO", KEYRING_IO),
+            ("REPOSITORY_SQLITE", REPOSITORY_SQLITE),
+            ("REPOSITORY_CONVERSION", REPOSITORY_CONVERSION),
+            ("SSH_HANDSHAKE_TIMEOUT", SSH_HANDSHAKE_TIMEOUT),
+            ("SSH_HANDSHAKE", SSH_HANDSHAKE),
+            ("SSH_FINGERPRINT", SSH_FINGERPRINT),
+            ("SSH_OPEN_PTY", SSH_OPEN_PTY),
+            ("SSH_IO", SSH_IO),
+            ("SSH_AUTH_DECODE", SSH_AUTH_DECODE),
+            ("SSH_FORWARD_REJECTED", SSH_FORWARD_REJECTED),
+            ("TUNNEL_SOCKS", TUNNEL_SOCKS),
+            ("TUNNEL_SOCKET_IO", TUNNEL_SOCKET_IO),
+        ]);
+
+        for (name, code) in checked {
+            assert!(
+                ErrorModule::ALL.contains(&code.module()),
+                "{name}: módulo no declarado en ErrorModule::ALL"
+            );
+            assert!(
+                catalogued.contains(&code),
+                "{name}: {code} no tiene entrada en catalog()"
+            );
+        }
+    }
 }

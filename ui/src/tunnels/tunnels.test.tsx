@@ -24,7 +24,6 @@ import { TunnelsView } from "./TunnelsView";
 import {
   defaultTunnelInput,
   mergeTunnels,
-  tunnelFailureCode,
   tunnelFailureText,
   tunnelSummary,
   validateTunnelInput,
@@ -120,13 +119,6 @@ describe("tunnelModel", () => {
     expect(tunnelFailureText("invalid_key")).toBe("Llave inválida");
     expect(tunnelFailureText("invalid_password")).toBe("Contraseña incorrecta");
     expect(tunnelFailureText("port_in_use")).toBe("Puerto local en uso");
-  });
-
-  it("should expose a stable code for each tunnel failure", () => {
-    expect(tunnelFailureCode("connection")).toBe(10801);
-    expect(tunnelFailureCode("invalid_key")).toBe(10802);
-    expect(tunnelFailureCode("invalid_password")).toBe(10803);
-    expect(tunnelFailureCode("port_in_use")).toBe(10804);
   });
 
   it("should build summaries for the 3 types", () => {
@@ -280,7 +272,7 @@ describe("TunnelsView", () => {
     expect(mocks.startTunnel).toHaveBeenCalledTimes(2);
   });
 
-  it("should show invalid key failure and keep switch off when start fails", async () => {
+  it("should show only the message and keep switch off when start fails without a code", async () => {
     const tunnel = makeTunnel({ id: 2, name: "Web", status: "stopped" });
     mocks.listTunnels.mockResolvedValue([tunnel]);
     mocks.startTunnel.mockResolvedValueOnce({ kind: "failed", failure: "invalid_key" });
@@ -293,9 +285,7 @@ describe("TunnelsView", () => {
     const row = sw.closest("li") ?? sw.parentElement;
     expect(row).toBeTruthy();
     await waitFor(() =>
-      expect(within(row as HTMLElement).getByRole("alert").textContent).toBe(
-        "Error 10802 · Llave inválida",
-      ),
+      expect(within(row as HTMLElement).getByRole("alert").textContent).toBe("Llave inválida"),
     );
     expect(screen.getByRole("switch", { name: "Activar Web" }).getAttribute("aria-checked")).toBe("false");
   });

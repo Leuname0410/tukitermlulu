@@ -112,6 +112,27 @@ mod tests {
         }
     }
 
+    /// Toda variante conocida de `application` debe estar en el catálogo combinado.
+    #[test]
+    fn every_module_code_is_catalogued() {
+        let catalogued: HashSet<ErrorCode> = catalog().into_iter().map(|(code, _)| code).collect();
+        let checked: Vec<(&str, ErrorCode)> = SessionError::examples()
+            .iter()
+            .map(|error| ("SessionError", error.code()))
+            .chain(
+                ConnectError::examples()
+                    .iter()
+                    .map(|error| ("ConnectError", error.code())),
+            )
+            .collect();
+        for (name, code) in checked {
+            assert!(
+                catalogued.contains(&code),
+                "{name}: {code} no tiene entrada en catalog()"
+            );
+        }
+    }
+
     #[test]
     fn should_delegate_code_to_inner_error_when_session_error_wraps_it() {
         assert_eq!(
