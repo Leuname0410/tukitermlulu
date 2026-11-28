@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     (id: number, password?: string, passphrase?: string, approvedFingerprint?: string) => Promise<TunnelStartResponse>
   >(),
   stopTunnel: vi.fn<(id: number) => Promise<void>>(),
+  cancelTunnel: vi.fn<(id: number) => Promise<void>>(),
   onTunnels: vi.fn<(listener: (tunnels: TunnelDto[]) => void) => Promise<() => void>>(),
   logUiError: vi.fn<(scope: string, error: unknown) => void>(),
 }));
@@ -159,6 +160,7 @@ describe("TunnelsView", () => {
     );
     mocks.startTunnel.mockResolvedValue({ kind: "started" });
     mocks.stopTunnel.mockResolvedValue(undefined);
+    mocks.cancelTunnel.mockResolvedValue(undefined);
     mocks.deleteTunnel.mockResolvedValue(undefined);
   });
 
@@ -212,6 +214,20 @@ describe("TunnelsView", () => {
     await waitFor(() =>
       expect(screen.getByRole("switch", { name: "Activar DB" }).getAttribute("aria-checked")).toBe("true"),
     );
+  });
+
+  it("should cancel the tunnel and keep the switch off when the secret dialog is cancelled", async () => {
+    mocks.listTunnels.mockResolvedValue([makeTunnel({ id: 3, name: "DB", status: "stopped" })]);
+    mocks.startTunnel.mockResolvedValueOnce({ kind: "needs", prompt: "password" });
+
+    render(<TunnelsView sessions={sessions} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Activar DB" }));
+    const dialog = await screen.findByRole("dialog", { name: "Diálogo de secreto" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(mocks.cancelTunnel).toHaveBeenCalledWith(3));
+    expect(screen.getByRole("switch", { name: "Activar DB" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("dialog", { name: "Diálogo de secreto" })).toBeNull();
   });
 
   it("should not keep the password after sending it when a later prompt is answered", async () => {

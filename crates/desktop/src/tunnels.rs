@@ -894,4 +894,62 @@ mod tests {
         assert!(!format!("{:?}", input).contains("topsecret"));
         assert!(!format!("{:?}", m).contains("topsecret"));
     }
+
+    #[tokio::test]
+    async fn should_ask_for_the_password_again_when_a_session_is_discarded() {
+        let password = password_session(); let key = key_session(); let id = password.id;
+        let (ui, _rx) = events();
+        let (m, _) = setup(vec![Ok(())], HostKeyStatus::Known, Err(KeyError::PassphraseRequired), runner(&[], &[]), ui);
+        assert_eq!(m.start(spec(1, &password), password.clone(), input(None, None, None)).await, StartOutcome::Needs(TunnelPrompt::Password));
+        assert_eq!(m.start(spec(2, &key), key, input(Some("pw"), None, None)).await, StartOutcome::Needs(TunnelPrompt::Passphrase));
+        m.discard_session(id).await;
+        assert!(!m.shared.state.lock().await.sessions.contains_key(&id));
+        assert_eq!(m.start(spec(1, &password), password, input(None, None, None)).await, StartOutcome::Needs(TunnelPrompt::Password));
+    }
+
+    #[tokio::test]
+    async fn should_keep_an_active_tunnel_when_discarding_another_prompt_of_the_session() {
+        let password = password_session(); let key = key_session(); let id = password.id;
+        let (ui, _rx) = events(); let r = runner(&[], &[]);
+        let (m, t) = setup(vec![Ok(())], HostKeyStatus::Known, Err(KeyError::PassphraseRequired), r.clone(), ui);
+        assert_eq!(m.start(spec(1, &password), password, input(Some("pw"), None, None)).await, StartOutcome::Started);
+        // Simula un prompt de reconexión: sin conexión viva, pero con el túnel 1 registrado.
+        {
+            let state = m.shared.state.lock().await;
+            let entry = state.sessions.get(&id).unwrap();
+            entry.lock().await.connection = None;
+        }
+        assert_eq!(m.start(spec(2, &key), key, input(None, None, None)).await, StartOutcome::Needs(TunnelPrompt::Passphrase));
+        let closes_before = t.state.lock().unwrap().closes;
+        m.discard_session(id).await;
+        assert_eq!(t.state.lock().unwrap().closes, closes_before);
+        assert!(r.inner.lock().unwrap().stopped_connections.is_empty());
+        assert!(r.inner.lock().unwrap().active.contains_key(&TunnelId::new(1)));
+        {
+            let state = m.shared.state.lock().await;
+            let entry = state.sessions.get(&id).unwrap();
+            let guard = entry.lock().await;
+            assert!(guard.password.is_none() && guard.passphrase.is_none());
+        }
+        assert!(m.stop(TunnelId::new(1)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn should_stop_and_close_when_discarding_a_session_with_an_open_connection() {
+        let s = password_session(); let id = s.id;
+        let (ui, _rx) = events(); let r = runner(&[], &[]);
+        let (m, t) = setup(vec![Ok(())], HostKeyStatus::Known, Ok(()), r.clone(), ui);
+        assert_eq!(m.start(spec(1, &s), s.clone(), input(Some("pw"), None, None)).await, StartOutcome::Started);
+        let connection = r.inner.lock().unwrap().starts[0].0;
+        // Sin túneles registrados, la conexión queda huérfana al cancelar el prompt.
+        {
+            let state = m.shared.state.lock().await;
+            let entry = state.sessions.get(&id).unwrap();
+            entry.lock().await.tunnels.clear();
+        }
+        m.discard_session(id).await;
+        assert_eq!(r.inner.lock().unwrap().stopped_connections, [connection]);
+        assert_eq!(t.state.lock().unwrap().closes, 1);
+        assert!(!m.shared.state.lock().await.sessions.contains_key(&id));
+    }
 }

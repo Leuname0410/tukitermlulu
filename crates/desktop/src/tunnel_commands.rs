@@ -333,3 +333,34 @@ pub(crate) async fn auto_start_tunnels(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tuki_core::port_errors::TunnelError;
+    use tuki_core::ports::TunnelEvents;
+    use tuki_core::tunnel::{TunnelId, TunnelStats, TunnelStatus};
+
+    use super::finish_stop;
+
+    #[derive(Default)]
+    struct RecordingEvents {
+        statuses: Arc<Mutex<Vec<TunnelStatus>>>,
+    }
+
+    impl TunnelEvents for RecordingEvents {
+        fn status(&self, _: TunnelId, status: TunnelStatus) {
+            self.statuses.lock().unwrap().push(status);
+        }
+        fn stats(&self, _: TunnelId, _: TunnelStats) {}
+    }
+
+    #[test]
+    fn should_return_ok_and_emit_stopped_when_stopping_an_unregistered_tunnel() {
+        let events = RecordingEvents::default();
+        let statuses = Arc::clone(&events.statuses);
+        assert!(finish_stop(&events, TunnelId::new(42), 42, Err(TunnelError::NotFound)).is_ok());
+        assert_eq!(statuses.lock().unwrap().as_slice(), [TunnelStatus::Stopped]);
+    }
+}
