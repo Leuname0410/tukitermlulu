@@ -686,7 +686,7 @@ mod tests {
     fn policy() -> ReconnectPolicy { ReconnectPolicy { base: Duration::from_millis(1), max: Duration::from_millis(5) } }
     fn events() -> (Arc<dyn TunnelEvents>, mpsc::UnboundedReceiver<(TunnelId, TunnelStatus)>) { let (tx, rx) = mpsc::unbounded_channel(); (Arc::new(FakeEvents { tx }), rx) }
     fn transport(outcomes: Vec<Result<(), TransportError>>) -> FakeTransport { FakeTransport { state: Arc::new(Mutex::new(TState { connects: 0, auths: 0, closes: 0, credentials: Vec::new(), outcomes: VecDeque::from(outcomes) })) } }
-    fn runner(failures: &[u64], port_in_use: &[u64]) -> FakeRunner { FakeRunner { inner: Arc::new(Mutex::new(RState { starts: Vec::new(), stops: Vec::new(), failures: failures.iter().copied().map(TunnelId::new).collect(), port_in_use: port_in_use.iter().copied().map(TunnelId::new).collect() })) } }
+    fn runner(failures: &[u64], port_in_use: &[u64]) -> FakeRunner { FakeRunner { inner: Arc::new(Mutex::new(RState { starts: Vec::new(), stops: Vec::new(), failures: failures.iter().copied().map(TunnelId::new).collect(), port_in_use: port_in_use.iter().copied().map(TunnelId::new).collect(), ..RState::default() })) } }
     fn setup(outcomes: Vec<Result<(), TransportError>>, status: HostKeyStatus, keys: Result<(), KeyError>, r: FakeRunner, ui: Arc<dyn TunnelEvents>) -> (Manager, FakeTransport) { let t = transport(outcomes); (TunnelManager::new(t.clone(), FakeVerifier { status }, FakeKeys { result: keys }, FakeSecrets, r, ui, policy()), t) }
     async fn next(rx: &mut mpsc::UnboundedReceiver<(TunnelId, TunnelStatus)>) -> TunnelStatus { tokio::time::timeout(Duration::from_millis(500), rx.recv()).await.unwrap().unwrap().1 }
 
@@ -744,18 +744,21 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct RState { starts: Vec<(ConnectionId, TunnelId)>, stops: Vec<TunnelId>, failures: std::collections::HashSet<TunnelId>, port_in_use: std::collections::HashSet<TunnelId> }
+    struct RState { starts: Vec<(ConnectionId, TunnelId)>, stops: Vec<TunnelId>, failures: std::collections::HashSet<TunnelId>, port_in_use: std::collections::HashSet<TunnelId>, active: std::collections::HashMap<TunnelId, ConnectionId>, stopped_connections: Vec<ConnectionId> }
     #[derive(Clone, Default)]
     struct FakeRunner { inner: Arc<Mutex<RState>> }
     impl TunnelRunner for FakeRunner {
         async fn start(&self, conn: ConnectionId, spec: &TunnelSpec, events: Arc<dyn TunnelEvents>) -> Result<(), TunnelError> {
-            let (fail, port) = { let mut st = self.inner.lock().unwrap(); st.starts.push((conn, spec.id)); (st.failures.remove(&spec.id), st.port_in_use.contains(&spec.id)) };
+            // Como el runner real: un id que sigue registrado no se puede volver a arrancar.
+            let (fail, port, running) = { let mut st = self.inner.lock().unwrap(); st.starts.push((conn, spec.id)); (st.failures.remove(&spec.id), st.port_in_use.contains(&spec.id), st.active.contains_key(&spec.id)) };
+            if running { return Err(TunnelError::Bind); }
             if port { return Err(TunnelError::PortInUse); }
+            self.inner.lock().unwrap().active.insert(spec.id, conn);
             if fail { events.status(spec.id, TunnelStatus::Failed(TunnelFailure::Connection)); }
             Ok(())
         }
-        async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> { self.inner.lock().unwrap().stops.push(id); Ok(()) }
-        async fn stop_connection(&self, _: ConnectionId) {}
+        async fn stop(&self, id: TunnelId) -> Result<(), TunnelError> { let mut st = self.inner.lock().unwrap(); st.stops.push(id); st.active.remove(&id).map(|_| ()).ok_or(TunnelError::NotFound) }
+        async fn stop_connection(&self, conn: ConnectionId) { let mut st = self.inner.lock().unwrap(); st.stopped_connections.push(conn); st.active.retain(|_, c| *c != conn); }
     }
 
     struct FakeEvents { tx: mpsc::UnboundedSender<(TunnelId, TunnelStatus)> }
@@ -820,6 +823,7 @@ mod tests {
         assert_eq!(next(&mut rx).await, TunnelStatus::Active);
         let starts = r.inner.lock().unwrap().starts.clone();
         assert_eq!(starts.len(), 2); assert_ne!(starts[0].0, starts[1].0);
+        assert_eq!(r.inner.lock().unwrap().stopped_connections, [starts[0].0]);
         let st = t.state.lock().unwrap();
         assert_eq!(st.auths, 4); assert_eq!(st.credentials, ["pw", "pw", "pw", "pw"]);
     }
@@ -835,6 +839,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert_eq!(t.state.lock().unwrap().auths, 2);
         assert_eq!(r.inner.lock().unwrap().starts.len(), 1);
+        assert!(m.stop(TunnelId::new(1)).await.is_ok(), "apagar un túnel caído no debe fallar");
     }
 
     #[tokio::test]
