@@ -45,3 +45,41 @@ pub struct SessionDraft {
     /// Integración de la terminal con el directorio de la sesión.
     pub shell_integration: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use tuki_core::error_code::ErrorCode;
+
+    fn render(entries: &[(ErrorCode, &'static str)]) -> String {
+        let mut table = String::from(
+            "# Códigos de error\n\nGenerado por `error_codes_table_is_current`. No editar a mano.\n\n| Código | Módulo | Causa |\n| --- | --- | --- |\n",
+        );
+        for (code, cause) in entries {
+            table.push_str(&format!("| {code} | {} | {cause} |\n", code.module().name()));
+        }
+        table
+    }
+
+    #[test]
+    fn error_codes_table_is_current() {
+        let expected = render(&catalog());
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/error-codes.md");
+        if std::env::var("UPDATE_ERROR_CODES").as_deref() == Ok("1") {
+            std::fs::write(path, &expected).expect("no se pudo escribir la tabla");
+        }
+        let actual = include_str!("../../../docs/error-codes.md");
+        assert_eq!(actual, expected, "docs/error-codes.md está desincronizado");
+    }
+
+    #[test]
+    fn codes_are_unique() {
+        let mut seen = HashSet::new();
+        for (code, _) in catalog() {
+            assert!(seen.insert(code.value()), "código duplicado: {code}");
+            assert_eq!(code.value() / 100, code.module() as u32);
+            assert!((1..=99).contains(&(code.value() % 100)));
+        }
+    }
+}
