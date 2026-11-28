@@ -17,11 +17,13 @@ use tuki_core::tunnel::{
     TunnelFailure, TunnelId, TunnelKind, TunnelSpec, TunnelStats, TunnelStatus,
 };
 
+use crate::socks5::{self, SocksError, SocksRequest};
 use crate::ssh_transport::{ForwardEntry, RusshTransport};
 
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const MAX_CONSECUTIVE_ACCEPT_FAILURES: u32 = 50;
+const SOCKS_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Actualiza el contador de fallos consecutivos de `accept` y decide si el túnel falló.
 fn accept_outcome(consecutive: u32, accepted: bool) -> (u32, bool) {
@@ -42,9 +44,24 @@ pub(crate) struct Stats {
     pending: bool,
 }
 
-struct Target {
-    host: String,
-    port: u16,
+/// Destino fijo de un reenvío local o resuelto por SOCKS5 en uno dinámico.
+enum Target {
+    Fixed { host: String, port: u16 },
+    Dynamic,
+}
+
+/// Fallo al atender una conexión, ya registrado en los logs.
+enum ServeError {
+    Socks(SocksError),
+    Transport(TransportError),
+    /// Apertura `direct-tcpip` fallida en SOCKS5; ya se respondió `REP=05`.
+    SocksConnect(TransportError),
+}
+
+impl From<SocksError> for ServeError {
+    fn from(error: SocksError) -> Self {
+        Self::Socks(error)
+    }
 }
 
 struct Running {
@@ -116,7 +133,7 @@ async fn flush(stats: &Arc<Mutex<Stats>>, events: &Arc<dyn TunnelEvents>, id: Tu
     }
 }
 
-/// Atiende una conexión local hasta que termina el copiado o se detiene el túnel.
+/// Atiende una conexión local o SOCKS5 hasta que termina el copiado o se detiene el túnel.
 #[allow(clippy::too_many_arguments)]
 async fn serve(
     transport: RusshTransport,
@@ -131,15 +148,52 @@ async fn serve(
     failed: Arc<AtomicBool>,
 ) {
     let work = async {
-        let mut channel = transport
-            .open_direct_tcpip(
-                conn,
-                &target.host,
-                target.port,
-                &peer.ip().to_string(),
-                peer.port(),
-            )
-            .await?;
+        let (host, port, dynamic) = match target.as_ref() {
+            Target::Fixed { host, port } => (host.clone(), *port, false),
+            Target::Dynamic => {
+                let request = tokio::time::timeout(SOCKS_TIMEOUT, socks5::negotiate(&mut stream))
+                    .await
+                    .map_err(|_| {
+                        tracing::warn!(
+                            event = "tunnel",
+                            operation = "socks_negotiate",
+                            tunnel = id.get(),
+                            result = "timeout"
+                        );
+                        ServeError::Socks(SocksError::Incomplete)
+                    })??;
+                let SocksRequest::Connect { host, port } = request;
+                (host, port, true)
+            }
+        };
+        tracing::debug!(
+            event = "tunnel",
+            operation = "socks_connect",
+            tunnel = id.get(),
+            host = host.as_str()
+        );
+        let mut channel = match transport
+            .open_direct_tcpip(conn, &host, port, &peer.ip().to_string(), peer.port())
+            .await
+        {
+            Ok(channel) => channel,
+            Err(error) => {
+                if dynamic && let Err(write_error) = socks5::reject(&mut stream).await {
+                    tracing::warn!(
+                        event = "tunnel", operation = "socks_reply",
+                        tunnel = id.get(), result = ?write_error
+                    );
+                }
+                return Err(if dynamic {
+                    ServeError::SocksConnect(error)
+                } else {
+                    ServeError::Transport(error)
+                });
+            }
+        };
+        if dynamic {
+            socks5::accept(&mut stream).await?;
+        }
         copy_bidirectional(&mut stream, &mut channel)
             .await
             .map_err(|error| {
@@ -149,7 +203,7 @@ async fn serve(
                     tunnel = id.get(),
                     result = ?error
                 );
-                TransportError::Io
+                ServeError::Transport(TransportError::Io)
             })
     };
     tokio::select! {
@@ -161,7 +215,8 @@ async fn serve(
                     event = "tunnel", operation = "connection", tunnel = id.get(), result = "ok"
                 );
             }
-            Err(TransportError::NotConnected) => {
+            Err(ServeError::Transport(TransportError::NotConnected))
+            | Err(ServeError::SocksConnect(TransportError::NotConnected)) => {
                 tracing::warn!(
                     event = "tunnel", operation = "open_direct", tunnel = id.get(),
                     result = "NotConnected"
@@ -170,7 +225,15 @@ async fn serve(
                     events.status(id, TunnelStatus::Failed(TunnelFailure::Connection));
                 }
             }
-            Err(error) => tracing::warn!(
+            Err(ServeError::SocksConnect(error)) => tracing::warn!(
+                event = "tunnel", operation = "socks_connect",
+                tunnel = id.get(), result = ?error
+            ),
+            Err(ServeError::Socks(error)) => tracing::warn!(
+                event = "tunnel", operation = "socks_connect",
+                tunnel = id.get(), result = ?error
+            ),
+            Err(ServeError::Transport(error)) => tracing::warn!(
                 event = "tunnel", operation = "open_direct", tunnel = id.get(), result = ?error
             ),
         },
@@ -242,20 +305,40 @@ impl TunnelRunner for RusshTunnelRunner {
             );
             return Ok(());
         }
-        let TunnelKind::Local {
-            bind,
-            bind_port,
-            target_host,
-            target_port,
-        } = &spec.kind
-        else {
-            tracing::warn!(
-                event = "tunnel",
-                operation = "start",
-                tunnel = spec.id.get(),
-                result = "Io"
-            );
-            return Err(TunnelError::Io);
+        let (bind, bind_port, target, kind) = match &spec.kind {
+            TunnelKind::Local {
+                bind,
+                bind_port,
+                target_host,
+                target_port,
+            } => {
+                tracing::debug!(
+                    event = "tunnel",
+                    operation = "start",
+                    target_host = target_host.as_str()
+                );
+                (
+                    *bind,
+                    *bind_port,
+                    Target::Fixed {
+                        host: target_host.as_str().to_owned(),
+                        port: target_port.get(),
+                    },
+                    "local",
+                )
+            }
+            TunnelKind::Dynamic { bind, bind_port } => {
+                (*bind, *bind_port, Target::Dynamic, "dynamic")
+            }
+            _ => {
+                tracing::warn!(
+                    event = "tunnel",
+                    operation = "start",
+                    tunnel = spec.id.get(),
+                    result = "Io"
+                );
+                return Err(TunnelError::Io);
+            }
         };
         let listener = match TcpListener::bind((bind.get(), bind_port.get())).await {
             Ok(listener) => listener,
@@ -277,18 +360,12 @@ impl TunnelRunner for RusshTunnelRunner {
                 return Err(TunnelError::Bind);
             }
         };
-        tracing::debug!(
-            event = "tunnel",
-            operation = "start",
-            target_host = target_host.as_str()
-        );
         tracing::info!(
             event = "tunnel",
             operation = "start",
             tunnel = spec.id.get(),
-            kind = "local",
+            kind,
             bind_port = bind_port.get(),
-            target_port = target_port.get(),
             result = "ok"
         );
         events.status(spec.id, TunnelStatus::Active);
@@ -296,10 +373,7 @@ impl TunnelRunner for RusshTunnelRunner {
         let (cancel, receiver) = watch::channel(false);
         let mut accept_rx = receiver.clone();
         let stats = Arc::new(Mutex::new(Stats::default()));
-        let target = Arc::new(Target {
-            host: target_host.as_str().to_owned(),
-            port: target_port.get(),
-        });
+        let target = Arc::new(target);
         let failed = Arc::new(AtomicBool::new(false));
         let transport = self.transport.clone();
         let task_events = Arc::clone(&events);
