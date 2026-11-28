@@ -27,6 +27,7 @@ use tuki_core::tunnel::{
     BindAddress, RemoteBind, TunnelFailure, TunnelId, TunnelKind, TunnelSpec, TunnelStats,
     TunnelStatus,
 };
+use zeroize::Zeroizing;
 
 use crate::terminal::{AppState, CommandError, secret_store};
 use crate::tunnels::{StartInput, StartOutcome, TunnelManager};
@@ -444,13 +445,9 @@ impl TunnelEvents for TunnelEmitter {
     }
 }
 
-/// Copia cada secreto a un tipo envuelto y descarta el `String` original.
-fn into_secret(value: Option<String>) -> Option<SecretString> {
-    value.map(|raw| {
-        let secret = SecretString::new(raw.as_str());
-        drop(raw);
-        secret
-    })
+/// Copia cada secreto a un tipo envuelto; el original se borra al soltarse (`Zeroizing`).
+fn into_secret(value: Option<Zeroizing<String>>) -> Option<SecretString> {
+    value.map(|raw| SecretString::new(raw.as_str()))
 }
 
 fn needs(prompt: TunnelPrompt) -> TunnelStartResponse {
@@ -486,8 +483,8 @@ async fn find_spec(
 
 /// Datos opcionales del arranque; los secretos se descartan al construir el dominio.
 struct StartRequest {
-    password: Option<String>,
-    passphrase: Option<String>,
+    password: Option<Zeroizing<String>>,
+    passphrase: Option<Zeroizing<String>>,
     approved_fingerprint: Option<String>,
     auto: bool,
 }
@@ -665,8 +662,8 @@ pub(crate) async fn tunnel_start(
     manager: State<'_, Arc<DesktopTunnelManager>>,
     emitter: State<'_, Arc<TunnelEmitter>>,
     id: u64,
-    password: Option<String>,
-    passphrase: Option<String>,
+    password: Option<Zeroizing<String>>,
+    passphrase: Option<Zeroizing<String>>,
     approved_fingerprint: Option<String>,
 ) -> Result<TunnelStartResponse, CommandError> {
     start_tunnel(
