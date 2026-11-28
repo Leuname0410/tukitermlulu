@@ -121,14 +121,46 @@ mod tests {
     }
 
     #[test]
-    fn should_map_every_connect_error_variant_to_its_catalog_code() {
+    fn should_delegate_code_to_inner_error_when_session_error_wraps_it() {
+        assert_eq!(
+            SessionError::Domain(DomainError::EmptyHost).code(),
+            DomainError::EmptyHost.code()
+        );
+        assert_eq!(
+            SessionError::Repository(RepositoryError::NotFound).code(),
+            RepositoryError::NotFound.code()
+        );
+        assert_eq!(
+            SessionError::Secret(SecretError::Io).code(),
+            SecretError::Io.code()
+        );
+    }
+
+    #[test]
+    fn should_delegate_code_to_inner_error_when_connect_error_wraps_it() {
+        assert_eq!(
+            ConnectError::from(TransportError::Connect).code(),
+            TransportError::Connect.code()
+        );
+        assert_eq!(
+            ConnectError::from(KeyError::Io).code(),
+            KeyError::Io.code()
+        );
+        assert_eq!(
+            ConnectError::from(HostKeyError::Io).code(),
+            HostKeyError::Io.code()
+        );
+        assert_eq!(
+            ConnectError::from(SecretError::Io).code(),
+            SecretError::Io.code()
+        );
+    }
+
+    #[test]
+    fn should_keep_own_code_when_connect_error_has_no_inner_error() {
         let fingerprint = HostKeyFingerprint::new("SHA256:catalog").unwrap();
         let cases = [
             (ConnectError::HostKeyChanged { fingerprint }, 20_501),
-            (ConnectError::from(TransportError::Connect), 20_502),
-            (ConnectError::from(KeyError::Io), 20_503),
-            (ConnectError::from(HostKeyError::Io), 20_504),
-            (ConnectError::from(SecretError::Io), 20_505),
             (ConnectError::Close, 20_506),
         ];
         for (error, value) in cases {
