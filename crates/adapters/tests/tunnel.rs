@@ -39,7 +39,7 @@ impl TunnelEvents for Fake {
 fn has_status(records: &Records, id: TunnelId, status: TunnelStatus) -> bool {
     records.contains(&(id, Event::Status(status)))
 }
-fn stats_of(records: &Records, id: TunnelId) -> TunnelStats {
+fn stats_of(records: &Records, id: TunnelId) -> Option<TunnelStats> {
     records
         .iter()
         .rev()
@@ -47,7 +47,20 @@ fn stats_of(records: &Records, id: TunnelId) -> TunnelStats {
             (true, Event::Stats(stats)) => Some(*stats),
             _ => None,
         })
-        .unwrap()
+}
+/// Espera a que el túnel publique contadores con tráfico real antes de detenerlo.
+async fn wait_stats(fake: &Fake, id: TunnelId) -> TunnelStats {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let found = stats_of(&fake.0.lock().unwrap(), id).filter(|stats| stats.bytes_in > 0);
+            if let Some(stats) = found {
+                return stats;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap()
 }
 async fn authenticated() -> (RusshTransport, ConnectionId) {
     let transport = RusshTransport::new();
@@ -92,10 +105,10 @@ fn local(id: u64, port: u16) -> TunnelSpec {
     )
     .unwrap()
 }
-fn remote(id: u64, port: u16, echo_port: u16) -> TunnelSpec {
+fn remote(id: u64, port: Option<u16>, echo_port: u16) -> TunnelSpec {
     let kind = TunnelKind::remote(
         RemoteBind::Localhost,
-        Port::new(port).unwrap(),
+        port.map(|port| Port::new(port).unwrap()),
         "127.0.0.1",
         Port::new(echo_port).unwrap(),
     )
@@ -109,10 +122,6 @@ fn remote(id: u64, port: u16, echo_port: u16) -> TunnelSpec {
         true,
     )
     .unwrap()
-}
-// `Port` valida 1..=65535; el caso `remote_port == 0` se construye solo en tests.
-fn zero_port() -> Port {
-    unsafe { std::mem::transmute::<u16, Port>(0) }
 }
 async fn echo_server() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -177,11 +186,12 @@ async fn should_forward_banner_and_report_stats_when_starting_a_local_tunnel() {
     .unwrap();
     assert!(String::from_utf8_lossy(&first).starts_with("SSH-2.0"));
     assert!(String::from_utf8_lossy(&second).starts_with("SSH-2.0"));
+    // Los clientes ya están cerrados: esperamos a que se publique el contador.
+    let stats = wait_stats(&fake, id).await;
+    assert!(stats.bytes_in > 0);
     runner.stop(id).await.unwrap();
     let records = fake.0.lock().unwrap().clone();
     assert!(has_status(&records, id, TunnelStatus::Active));
-    let stats = stats_of(&records, id);
-    assert!(stats.bytes_in > 0);
 }
 
 #[tokio::test]
@@ -258,7 +268,7 @@ async fn should_echo_and_report_stats_when_starting_a_remote_tunnel() {
     runner
         .start(
             conn,
-            &remote(id.get(), remote_port, echo_port),
+            &remote(id.get(), Some(remote_port), echo_port),
             Arc::new(fake.clone()),
         )
         .await
@@ -270,12 +280,12 @@ async fn should_echo_and_report_stats_when_starting_a_remote_tunnel() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ping");
 
+    let stats = wait_stats(&fake, id).await;
+    assert!(stats.bytes_in > 0 && stats.connections > 0);
     runner.stop(id).await.unwrap();
     let records = fake.0.lock().unwrap().clone();
     assert!(has_status(&records, id, TunnelStatus::Active));
     assert!(has_status(&records, id, TunnelStatus::Stopped));
-    let stats = stats_of(&records, id);
-    assert!(stats.bytes_in > 0 && stats.connections > 0);
 
     let after = transport
         .exec(conn, &nc_command(remote_port))
@@ -298,12 +308,7 @@ async fn should_assign_and_echo_when_remote_port_is_zero() {
     );
     let fake = Fake::default();
     let runner = RusshTunnelRunner::new(transport.clone());
-    let mut spec = remote(id.get(), 1, echo_port);
-    if let TunnelKind::Remote { remote_port, .. } = &mut spec.kind {
-        *remote_port = zero_port();
-    } else {
-        panic!("la especificación debe ser remota");
-    }
+    let spec = remote(id.get(), None, echo_port);
     runner
         .start(conn, &spec, Arc::new(fake.clone()))
         .await

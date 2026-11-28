@@ -237,8 +237,13 @@ mod tests {
                 TunnelId::new(1),
                 SessionId::new(2),
                 "web",
-                TunnelKind::remote(remote_bind, Port::default(), "example.com", Port::default())
-                    .expect("destino válido"),
+                TunnelKind::remote(
+                    remote_bind,
+                    Some(Port::default()),
+                    "example.com",
+                    Port::default(),
+                )
+                .expect("destino válido"),
                 allow_lan,
                 true,
             )
@@ -251,6 +256,27 @@ mod tests {
         assert!(remote(RemoteBind::Localhost, false).is_ok());
         assert_eq!(RemoteBind::Localhost.as_str(), "localhost");
         assert_eq!(RemoteBind::AllInterfaces.as_str(), "");
+    }
+
+    #[test]
+    fn should_allow_server_assigned_port_when_creating_a_remote_tunnel() {
+        let kind = TunnelKind::remote(RemoteBind::Localhost, None, "example.com", Port::default())
+            .expect("destino válido");
+        let TunnelKind::Remote { remote_port, .. } = &kind else {
+            panic!("la especificación debe ser remota");
+        };
+        assert_eq!(*remote_port, None);
+        assert!(
+            TunnelSpec::new(
+                TunnelId::new(1),
+                SessionId::new(2),
+                "web",
+                kind,
+                false,
+                true,
+            )
+            .is_ok()
+        );
     }
 
     #[test]
