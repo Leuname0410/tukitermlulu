@@ -74,7 +74,7 @@ export function TunnelForm({ sessions, editing, onSave, onCancelEdit }: Props): 
       if (editing) onCancelEdit?.();
       else setValues((v) => ({ ...defaultTunnelInput(v.kind, v.sessionId) }));
     } catch (err) {
-      // TunnelsView ya registra este fallo con logUiError; aquí solo se muestra.
+      // log-exempt: TunnelsView ya registra este fallo con logUiError; aquí solo se muestra.
       setError(err instanceof Error ? err.message : String(err));
     }
   }
