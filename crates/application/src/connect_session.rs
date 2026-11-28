@@ -1,13 +1,16 @@
-//! Caso de uso para orquestar una conexión SSH completa.
+//! Caso de uso para orquestar una conexión SSH completa con PTY.
 
-use tuki_core::auth::AuthMethod;
-use tuki_core::port_errors::{HostKeyError, KeyError, SecretError, TransportError};
 use tuki_core::ports::{
-    ChannelId, Connected, ConnectionId, Credential, HostKeyFingerprint, HostKeyStatus,
-    HostKeyVerifier, KeyLoader, PtySink, PtySize, SecretKey, SecretStore, SecretString,
-    SshTransport,
+    ChannelId, ConnectionId, HostKeyFingerprint, HostKeyVerifier, KeyLoader, PtySink, PtySize,
+    SecretStore, SecretString, SshTransport,
 };
 use tuki_core::session::Session;
+
+use crate::establish_connection::{
+    close_on_failure, EstablishConnection, EstablishOutcome, EstablishRequest,
+};
+
+pub use crate::establish_connection::ConnectError;
 
 /// Entrada del caso de uso de conexión.
 pub struct ConnectRequest<'a> {
@@ -36,27 +39,9 @@ pub enum ConnectOutcome {
     NeedsPassphrase,
 }
 
-/// Errores de la orquestación. Nunca incluyen secretos.
-#[derive(Debug, thiserror::Error)]
-pub enum ConnectError {
-    #[error("the host key has changed")]
-    HostKeyChanged { fingerprint: HostKeyFingerprint },
-    #[error(transparent)]
-    Transport(#[from] TransportError),
-    #[error(transparent)]
-    Key(#[from] KeyError),
-    #[error(transparent)]
-    HostKey(#[from] HostKeyError),
-    #[error(transparent)]
-    Secret(#[from] SecretError),
-}
-
-/// Orquesta handshake, verificación TOFU, credencial, autenticación y PTY.
+/// Orquesta la conexión autenticada y la apertura del PTY.
 pub struct ConnectSession<T: SshTransport, V: HostKeyVerifier, K: KeyLoader, S: SecretStore> {
-    transport: T,
-    verifier: V,
-    keys: K,
-    secrets: S,
+    establish: EstablishConnection<T, V, K, S>,
 }
 
 #[rustfmt::skip]
@@ -69,45 +54,27 @@ where
 {
     /// Crea el caso de uso con los puertos que necesita.
     pub fn new(transport: T, verifier: V, keys: K, secrets: S) -> Self {
-        Self { transport, verifier, keys, secrets }
+        Self { establish: EstablishConnection::new(transport, verifier, keys, secrets) }
     }
 
-    /// Ejecuta la conexión indicada por la petición.
+    /// Establece la conexión y abre el PTY solo cuando quedó autenticada.
     pub async fn execute(&self, request: ConnectRequest<'_>) -> Result<ConnectOutcome, ConnectError> {
-        let connected = self.transport.connect(&request.session.host).await?;
-        let id = connected.id;
-        let outcome = self.after_connect(connected, request).await;
-        if !matches!(&outcome, Ok(ConnectOutcome::Connected { .. })) { let _ = self.transport.close(id).await; }
-        outcome
-    }
-
-    /// Completa la conexión ya establecida; `execute` cierra si no hay éxito.
-    async fn after_connect(&self, connected: Connected, request: ConnectRequest<'_>) -> Result<ConnectOutcome, ConnectError> {
-        let Connected { id, fingerprint } = connected;
-        match self.verifier.verify(&request.session.host, &fingerprint).await? {
-            HostKeyStatus::Known => {}
-            HostKeyStatus::Unknown if request.approved_fingerprint == Some(&fingerprint) => { self.verifier.trust(&request.session.host, &fingerprint).await?; }
-            HostKeyStatus::Unknown => { return Ok(ConnectOutcome::NeedsHostKeyApproval { fingerprint }); }
-            HostKeyStatus::Changed => { return Err(ConnectError::HostKeyChanged { fingerprint }); }
-        }
-        let credential = match &request.session.auth {
-            AuthMethod::Password { remember } => {
-                let password = match request.password {
-                    Some(typed) => Some(SecretString::new(typed.expose())),
-                    None if *remember => self.secrets.get(&SecretKey { session: request.session.id }).await?,
-                    None => None,
-                };
-                match password { Some(password) => Credential::Password(password), None => return Ok(ConnectOutcome::NeedsPassword) }
-            }
-            AuthMethod::PublicKey { key, .. } => match self.keys.load(key, request.passphrase).await {
-                Ok(key) => Credential::PublicKey(key),
-                Err(KeyError::PassphraseRequired) => return Ok(ConnectOutcome::NeedsPassphrase),
-                Err(error) => return Err(ConnectError::Key(error)),
-            },
+        let outcome = self.establish.execute(EstablishRequest {
+            session: request.session,
+            password: request.password,
+            passphrase: request.passphrase,
+            approved_fingerprint: request.approved_fingerprint,
+        }).await?;
+        let connection = match outcome {
+            EstablishOutcome::Authenticated { connection } => connection,
+            EstablishOutcome::NeedsHostKeyApproval { fingerprint } => return Ok(ConnectOutcome::NeedsHostKeyApproval { fingerprint }),
+            EstablishOutcome::NeedsPassword => return Ok(ConnectOutcome::NeedsPassword),
+            EstablishOutcome::NeedsPassphrase => return Ok(ConnectOutcome::NeedsPassphrase),
         };
-        self.transport.authenticate(id, credential).await?;
-        let channel = self.transport.open_pty(id, request.pty_size, request.sink).await?;
-        Ok(ConnectOutcome::Connected { connection: id, channel })
+        match self.establish.transport().open_pty(connection, request.pty_size, request.sink).await {
+            Ok(channel) => Ok(ConnectOutcome::Connected { connection, channel }),
+            Err(error) => close_on_failure(self.establish.transport(), connection, Err(ConnectError::Transport(error))).await,
+        }
     }
 }
 
@@ -120,7 +87,7 @@ mod tests {
     use tuki_core::auth::{AuthMethod, KeyRef};
     use tuki_core::host::{Host, Hostname, Port, Username};
     use tuki_core::port_errors::{HostKeyError, KeyError, TransportError};
-    use tuki_core::ports::{MockHostKeyVerifier, MockKeyLoader, MockPtySink, MockSecretStore, MockSshTransport, PrivateKey};
+    use tuki_core::ports::{Connected, Credential, HostKeyStatus, MockHostKeyVerifier, MockKeyLoader, MockPtySink, MockSecretStore, MockSshTransport, PrivateKey};
     use tuki_core::session::{Session, SessionId};
     use super::*;
 

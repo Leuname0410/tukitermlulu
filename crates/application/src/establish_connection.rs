@@ -65,12 +65,61 @@ where T: SshTransport, V: HostKeyVerifier, K: KeyLoader, S: SecretStore
     }
 
     /// Establece y autentica la conexión; cierra si no termina en `Authenticated`.
-    pub async fn execute(&self, _request: EstablishRequest<'_>) -> Result<EstablishOutcome, ConnectError> {
-        Err(ConnectError::Close)
+    pub async fn execute(&self, request: EstablishRequest<'_>) -> Result<EstablishOutcome, ConnectError> {
+        let connected = self.transport.connect(&request.session.host).await?;
+        let id = connected.id;
+        let outcome = self.authenticate(connected, &request).await;
+        if matches!(&outcome, Ok(EstablishOutcome::Authenticated { .. })) { return outcome; }
+        close_on_failure(&self.transport, id, outcome).await
     }
 
     /// Devuelve el transporte para las operaciones posteriores al establecimiento.
     pub(crate) fn transport(&self) -> &T { &self.transport }
+
+    /// Comprueba la huella, resuelve la credencial y autentica, sin abrir canales.
+    async fn authenticate(&self, connected: Connected, request: &EstablishRequest<'_>) -> Result<EstablishOutcome, ConnectError> {
+        let Connected { id, fingerprint } = connected;
+        match self.verifier.verify(&request.session.host, &fingerprint).await? {
+            HostKeyStatus::Known => {}
+            HostKeyStatus::Unknown if request.approved_fingerprint == Some(&fingerprint) => { self.verifier.trust(&request.session.host, &fingerprint).await?; }
+            HostKeyStatus::Unknown => { return Ok(EstablishOutcome::NeedsHostKeyApproval { fingerprint }); }
+            HostKeyStatus::Changed => { return Err(ConnectError::HostKeyChanged { fingerprint }); }
+        }
+        let credential = match &request.session.auth {
+            AuthMethod::Password { remember } => {
+                let password = match request.password {
+                    Some(typed) => Some(SecretString::new(typed.expose())),
+                    None if *remember => self.secrets.get(&SecretKey { session: request.session.id }).await?,
+                    None => None,
+                };
+                match password { Some(password) => Credential::Password(password), None => return Ok(EstablishOutcome::NeedsPassword) }
+            }
+            AuthMethod::PublicKey { key, .. } => match self.keys.load(key, request.passphrase).await {
+                Ok(key) => Credential::PublicKey(key),
+                Err(KeyError::PassphraseRequired) => return Ok(EstablishOutcome::NeedsPassphrase),
+                Err(error) => return Err(ConnectError::Key(error)),
+            },
+        };
+        self.transport.authenticate(id, credential).await?;
+        Ok(EstablishOutcome::Authenticated { connection: id })
+    }
+}
+
+/// Cierra la conexión tras un resultado que no es `Authenticated`.
+/// El error del `close` solo se propaga como `ConnectError::Close` si no había otro error;
+/// si lo había, se descarta para no ocultar la causa original.
+pub(crate) async fn close_on_failure<T: SshTransport, R>(
+    transport: &T,
+    connection: ConnectionId,
+    outcome: Result<R, ConnectError>,
+) -> Result<R, ConnectError> {
+    match transport.close(connection).await {
+        Ok(()) => outcome,
+        Err(_) => match outcome {
+            Err(error) => Err(error),
+            Ok(_) => Err(ConnectError::Close),
+        },
+    }
 }
 
 #[cfg(test)]
