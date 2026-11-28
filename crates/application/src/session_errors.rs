@@ -108,6 +108,10 @@ mod tests {
         table
     }
 
+    fn normalize_line_endings(value: &str) -> String {
+        value.replace("\r\n", "\n")
+    }
+
     #[test]
     fn error_codes_table_is_current() {
         let expected = render(&catalog());
@@ -117,6 +121,13 @@ mod tests {
         }
         let actual = include_str!("../../../docs/error-codes.md");
         assert_eq!(actual, expected, "docs/error-codes.md está desincronizado");
+    }
+
+    #[test]
+    fn should_accept_crlf_when_comparing_error_codes_table() {
+        let expected = render(&catalog());
+        let crlf = expected.replace('\n', "\r\n");
+        assert_eq!(normalize_line_endings(&crlf), expected);
     }
 
     #[test]
