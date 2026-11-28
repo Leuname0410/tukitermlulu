@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 import type { TunnelDto } from "../lib/api";
 import { ErrorMessage } from "../lib/ErrorMessage";
-import { tunnelFailureCode, tunnelFailureText, tunnelSummary } from "./tunnelModel";
+import { tunnelFailureText, tunnelSummary } from "./tunnelModel";
 
 interface Props {
   tunnel: TunnelDto;
@@ -29,8 +29,6 @@ export function TunnelRow({ tunnel, sessionName, onToggle, onEdit, onDelete }: P
   const on = tunnel.status === "active" || tunnel.status === "starting" || tunnel.status === "reconnecting";
   const locked = tunnel.status === "active" || tunnel.status === "reconnecting";
   const failureMsg = tunnel.failure ? tunnelFailureText(tunnel.failure) : null;
-  const failureCode =
-    tunnel.failureCode ?? (tunnel.failure === undefined ? undefined : tunnelFailureCode(tunnel.failure));
   return (
     <li>
       <div>
@@ -49,7 +47,7 @@ export function TunnelRow({ tunnel, sessionName, onToggle, onEdit, onDelete }: P
         />
       </label>
       <span aria-label={`Estado ${STATUS_LABEL[tunnel.status]}`}>● {STATUS_LABEL[tunnel.status]}</span>
-      {failureMsg && <ErrorMessage message={failureMsg} code={failureCode} />}
+      {failureMsg && <ErrorMessage message={failureMsg} code={tunnel.failureCode} />}
       <span>{formatBytes(tunnel.bytesIn + tunnel.bytesOut)}</span>
       <button
         type="button"

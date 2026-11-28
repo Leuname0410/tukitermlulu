@@ -59,6 +59,28 @@ impl ErrorCoded for ConnectError {
     }
 }
 
+#[cfg(test)]
+impl ConnectError {
+    /// Un ejemplo por variante; el guard sin comodín impide olvidar una al añadirla.
+    #[rustfmt::skip]
+    pub(crate) fn examples() -> Vec<Self> {
+        let fingerprint = HostKeyFingerprint::new("SHA256:examples").expect("huella de prueba válida");
+        let all = vec![
+            Self::HostKeyChanged { fingerprint },
+            Self::Transport(TransportError::Connect),
+            Self::Key(KeyError::Io),
+            Self::HostKey(HostKeyError::Io),
+            Self::Secret(SecretError::Io),
+            Self::Close,
+        ];
+        for example in &all { match example {
+            Self::HostKeyChanged { .. } | Self::Transport(_) | Self::Key(_)
+            | Self::HostKey(_) | Self::Secret(_) | Self::Close => {}
+        } }
+        all
+    }
+}
+
 /// Orquesta handshake, verificación TOFU, credencial y autenticación, sin PTY.
 pub struct EstablishConnection<T: SshTransport, V: HostKeyVerifier, K: KeyLoader, S: SecretStore> {
     transport: T,

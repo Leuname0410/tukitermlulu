@@ -194,6 +194,19 @@ impl ErrorCoded for TunnelFailure {
     }
 }
 
+#[cfg(test)]
+impl TunnelFailure {
+    /// Un ejemplo por variante; el guard sin comodín impide olvidar una al añadirla.
+    #[rustfmt::skip]
+    pub(crate) fn examples() -> Vec<Self> {
+        let all = vec![Self::Connection, Self::InvalidKey, Self::InvalidPassword, Self::PortInUse];
+        for example in &all { match example {
+            Self::Connection | Self::InvalidKey | Self::InvalidPassword | Self::PortInUse => {}
+        } }
+        all
+    }
+}
+
 /// Contadores acumulados de un túnel activo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TunnelStats {

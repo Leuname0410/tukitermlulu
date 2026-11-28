@@ -10,6 +10,17 @@ macro_rules! impl_coded {
                 match self { $(Self::$variant => ErrorCode::new(ErrorModule::CorePortErrors, $reason),)+ }
             }
         }
+
+        #[cfg(test)]
+        impl $error {
+            /// Un ejemplo por variante; el guard sin comodín impide olvidar una al añadirla.
+            #[rustfmt::skip]
+            pub(crate) fn examples() -> Vec<Self> {
+                let all = vec![$(Self::$variant),+];
+                for example in &all { match example { $(Self::$variant)|+ => {} } }
+                all
+            }
+        }
     };
 }
 

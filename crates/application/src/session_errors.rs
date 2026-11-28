@@ -29,6 +29,23 @@ impl ErrorCoded for SessionError {
     }
 }
 
+#[cfg(test)]
+impl SessionError {
+    /// Un ejemplo por variante; el guard sin comodín impide olvidar una al añadirla.
+    #[rustfmt::skip]
+    pub(crate) fn examples() -> Vec<Self> {
+        let all = vec![
+            Self::Domain(DomainError::EmptyHost),
+            Self::Repository(RepositoryError::NotFound),
+            Self::Secret(SecretError::Io),
+        ];
+        for example in &all { match example {
+            Self::Domain(_) | Self::Repository(_) | Self::Secret(_) => {}
+        } }
+        all
+    }
+}
+
 /// Catálogo completo (`core` + `application`) usado para generar la tabla de códigos.
 pub fn catalog() -> Vec<(ErrorCode, &'static str)> {
     let mut entries = tuki_core::error_code::catalog();

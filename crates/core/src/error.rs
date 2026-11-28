@@ -51,6 +51,25 @@ pub enum DomainError {
 }
 
 #[cfg(test)]
+impl DomainError {
+    /// Un ejemplo por variante; el guard sin comodín impide olvidar una al añadirla.
+    #[rustfmt::skip]
+    pub(crate) fn examples() -> Vec<Self> {
+        let all = vec![
+            Self::InvalidPort, Self::EmptyHost, Self::InvalidHost, Self::EmptyUsername,
+            Self::EmptyRemotePath, Self::InvalidRemotePath, Self::EmptyKeyPath, Self::EmptyName,
+            Self::FolderCycle, Self::InvalidPtySize, Self::LanBindNotAllowed, Self::InvalidTunnelName,
+        ];
+        for example in &all { match example {
+            Self::InvalidPort | Self::EmptyHost | Self::InvalidHost | Self::EmptyUsername
+            | Self::EmptyRemotePath | Self::InvalidRemotePath | Self::EmptyKeyPath | Self::EmptyName
+            | Self::FolderCycle | Self::InvalidPtySize | Self::LanBindNotAllowed | Self::InvalidTunnelName => {}
+        } }
+        all
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::DomainError;
 

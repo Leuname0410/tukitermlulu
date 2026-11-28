@@ -254,8 +254,8 @@ mod tests {
     fn every_module_code_is_catalogued() {
         use crate::error::DomainError;
         use crate::port_errors::{
-            FsError, HostKeyError, KeyError, RepositoryError, SecretError, TransportError,
-            TransferError, TunnelError,
+            FsError, HostKeyError, KeyError, RepositoryError, SecretError, TransferError,
+            TransportError, TunnelError,
         };
         use crate::tunnel::TunnelFailure;
         use std::collections::HashSet;
@@ -269,8 +269,16 @@ mod tests {
             };
         }
         from_examples!(
-            DomainError, TransportError, FsError, TransferError, KeyError, SecretError,
-            HostKeyError, RepositoryError, TunnelError, TunnelFailure,
+            DomainError,
+            TransportError,
+            FsError,
+            TransferError,
+            KeyError,
+            SecretError,
+            HostKeyError,
+            RepositoryError,
+            TunnelError,
+            TunnelFailure,
         );
 
         checked.extend([
