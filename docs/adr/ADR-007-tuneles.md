@@ -26,5 +26,7 @@ El primer ítem del backlog post-v1 son los túneles local, remoto y dinámico, 
 ## Consecuencias
 - Sin dependencias nuevas.
 - Un túnel nunca expone puertos a la red sin que el usuario lo marque explícitamente.
-- Cerrar la conexión cierra sus túneles. Reconectar no los relanza salvo que estén marcados con `auto_start`.
+- Detener el último túnel de una sesión cierra su conexión.
+- Si la conexión se cae, la app reconecta sola (backoff 1 → 30 s) y relanza los túneles que estaban activos.
+- `auto_start` solo decide qué túneles arrancan al abrir la app.
 - Queda fuera: X11 forwarding, ProxyJump (ítem 5 del backlog) y la autenticación SOCKS.
