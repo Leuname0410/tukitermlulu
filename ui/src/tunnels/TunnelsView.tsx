@@ -29,6 +29,7 @@ type Prompt =
 
 export function TunnelsView({ sessions }: Props): JSX.Element {
   const [tunnels, setTunnels] = useState<readonly TunnelDto[]>([]);
+  const [editing, setEditing] = useState<TunnelDto | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [pendingSecrets, setPendingSecrets] = useState<{ password?: string; passphrase?: string; approvedFingerprint?: string }>({});
 
@@ -138,12 +139,18 @@ export function TunnelsView({ sessions }: Props): JSX.Element {
             tunnel={t}
             sessionName={sessionName(t.sessionId)}
             onToggle={(id, on) => void handleToggle(id, on)}
-            onEdit={() => undefined}
+            onEdit={(id) => setEditing(tunnels.find((t) => t.id === id) ?? null)}
             onDelete={(id) => void handleDelete(id)}
           />
         ))}
       </ul>
-      <TunnelForm sessions={sessions} onSave={handleSave} />
+      <TunnelForm
+        key={editing ? `edit-${editing.id}` : "new"}
+        sessions={sessions}
+        editing={editing ?? undefined}
+        onSave={handleSave}
+        onCancelEdit={() => setEditing(null)}
+      />
       {prompt?.kind === "password" && (
         <SecretDialog kind="password" offerRemember={false} onSubmit={(v) => void submitSecret(v)} onCancel={closePrompt} />
       )}

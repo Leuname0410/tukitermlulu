@@ -28,7 +28,7 @@ export function defaultTunnelInput(kind: TunnelKind, sessionId: number): TunnelF
     kind,
     bindAddress: "127.0.0.1",
     bindPort: "",
-    remoteBind: "",
+    remoteBind: "localhost",
     remotePort: "",
     targetHost: "localhost",
     targetPort: "",
@@ -44,13 +44,48 @@ function parsePort(value: string): number | null {
   return n;
 }
 
+function isIpv4Address(value: string): boolean {
+  const parts = value.split(".");
+  return (
+    parts.length === 4 &&
+    parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  );
+}
+
+function isIpv6Address(value: string): boolean {
+  if ((value.match(/::/g) ?? []).length > 1) return false;
+  const [head = "", tail] = value.split("::");
+  const groups = (part: string): string[] => (part === "" ? [] : part.split(":"));
+  const headGroups = groups(head);
+  const tailGroups = tail === undefined ? [] : groups(tail);
+  const validGroup = (group: string): boolean => /^[0-9a-fA-F]{1,4}$/.test(group);
+  if (tail === undefined) {
+    return headGroups.length === 8 && headGroups.every(validGroup);
+  }
+  return (
+    headGroups.length + tailGroups.length < 8 &&
+    [...headGroups, ...tailGroups].every(validGroup)
+  );
+}
+
+export function isValidBindAddress(value: string): boolean {
+  const address = value.trim();
+  return isIpv4Address(address) || isIpv6Address(address);
+}
+
 export function validateTunnelInput(values: TunnelFormValues): string | null {
   if (values.name.trim() === "") return "El nombre es obligatorio";
   const localPort = parsePort(values.bindPort);
   if (values.kind !== "remote") {
+    if (!isValidBindAddress(values.bindAddress)) {
+      return "La dirección de escucha debe ser una IP válida";
+    }
     if (localPort === null) return "El puerto local debe estar entre 1 y 65535";
   }
   if (values.kind === "remote") {
+    if (values.remoteBind !== "localhost" && values.remoteBind !== "allInterfaces") {
+      return "Selecciona dónde escuchar en el servidor";
+    }
     const rp = values.remotePort.trim();
     if (rp !== "" && parsePort(rp) === null) return "El puerto remoto debe estar entre 1 y 65535";
   }
@@ -85,7 +120,27 @@ export function mergeTunnels(_current: readonly TunnelDto[], incoming: readonly 
   return [...incoming];
 }
 
-export function toTunnelInput(values: TunnelFormValues): TunnelInput {
+/** Precarga el formulario desde un túnel guardado, normalizando el bind remoto. */
+export function formValuesFromTunnel(tunnel: TunnelDto): TunnelFormValues {
+  return {
+    sessionId: tunnel.sessionId,
+    name: tunnel.name,
+    kind: tunnel.kind,
+    bindAddress: tunnel.bindAddress ?? "127.0.0.1",
+    bindPort: tunnel.bindPort === undefined ? "" : String(tunnel.bindPort),
+    remoteBind:
+      tunnel.remoteBind === undefined || tunnel.remoteBind === "localhost"
+        ? "localhost"
+        : "allInterfaces",
+    remotePort: tunnel.remotePort === undefined ? "" : String(tunnel.remotePort),
+    targetHost: tunnel.targetHost ?? "localhost",
+    targetPort: tunnel.targetPort === undefined ? "" : String(tunnel.targetPort),
+    allowLan: tunnel.allowLan,
+    autoStart: tunnel.autoStart,
+  };
+}
+
+export function toTunnelInput(values: TunnelFormValues, id?: number): TunnelInput {
   const input: TunnelInput = {
     sessionId: values.sessionId,
     name: values.name.trim(),
@@ -93,11 +148,12 @@ export function toTunnelInput(values: TunnelFormValues): TunnelInput {
     bindAddress: values.bindAddress.trim() || "127.0.0.1",
     allowLan: values.allowLan,
     autoStart: values.autoStart,
+    ...(id === undefined ? {} : { id }),
   };
   const bp = parsePort(values.bindPort);
   if (bp !== null) input.bindPort = bp;
   if (values.kind === "remote") {
-    input.remoteBind = values.remoteBind.trim() || "0.0.0.0";
+    input.remoteBind = values.remoteBind === "allInterfaces" ? "allInterfaces" : "localhost";
     const rp = parsePort(values.remotePort);
     input.remotePort = rp;
   }

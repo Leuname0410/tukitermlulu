@@ -26,6 +26,7 @@ const STATUS_LABEL: Record<TunnelDto["status"], string> = {
 
 export function TunnelRow({ tunnel, sessionName, onToggle, onEdit, onDelete }: Props): JSX.Element {
   const on = tunnel.status === "active" || tunnel.status === "starting" || tunnel.status === "reconnecting";
+  const locked = tunnel.status === "active" || tunnel.status === "reconnecting";
   const failureMsg = tunnel.failure ? tunnelFailureText(tunnel.failure) : null;
   return (
     <li>
@@ -47,7 +48,14 @@ export function TunnelRow({ tunnel, sessionName, onToggle, onEdit, onDelete }: P
       <span aria-label={`Estado ${STATUS_LABEL[tunnel.status]}`}>● {STATUS_LABEL[tunnel.status]}</span>
       {failureMsg && <p role="alert">{failureMsg}</p>}
       <span>{formatBytes(tunnel.bytesIn + tunnel.bytesOut)}</span>
-      <button type="button" onClick={() => onEdit(tunnel.id)}>Editar</button>
+      <button
+        type="button"
+        disabled={locked}
+        title={locked ? "Detén el túnel para editarlo" : undefined}
+        onClick={() => onEdit(tunnel.id)}
+      >
+        Editar
+      </button>
       <button type="button" onClick={() => onDelete(tunnel.id)}>Borrar</button>
     </li>
   );

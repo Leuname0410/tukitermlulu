@@ -1,10 +1,18 @@
-import { useState, type JSX } from "react";
-import type { SessionDto, TunnelInput } from "../lib/api";
-import { defaultTunnelInput, toTunnelInput, validateTunnelInput, type TunnelFormValues } from "./tunnelModel";
+import { useState, type FormEvent, type JSX } from "react";
+import type { SessionDto, TunnelDto, TunnelInput } from "../lib/api";
+import {
+  defaultTunnelInput,
+  formValuesFromTunnel,
+  toTunnelInput,
+  validateTunnelInput,
+  type TunnelFormValues,
+} from "./tunnelModel";
 
 interface Props {
   sessions: readonly SessionDto[];
+  editing?: TunnelDto;
   onSave: (input: TunnelInput) => Promise<void>;
+  onCancelEdit?: () => void;
 }
 
 const KINDS = [
@@ -13,39 +21,75 @@ const KINDS = [
   { value: "dynamic", label: "Dinámico/SOCKS" },
 ] as const;
 
-export function TunnelForm({ sessions, onSave }: Props): JSX.Element {
-  const [values, setValues] = useState<TunnelFormValues>(() => defaultTunnelInput("local", sessions[0]?.id ?? 0));
+/** Activar LAN elige un bind explícito; desactivarlo vuelve a los valores seguros. */
+function withLanBind(values: TunnelFormValues, allowLan: boolean): TunnelFormValues {
+  const loopback = values.bindAddress === "127.0.0.1" || values.bindAddress === "::1";
+  return {
+    ...values,
+    allowLan,
+    bindAddress: allowLan ? (loopback ? "0.0.0.0" : values.bindAddress) : "127.0.0.1",
+    remoteBind: allowLan ? "allInterfaces" : "localhost",
+  };
+}
+
+export function TunnelForm({ sessions, editing, onSave, onCancelEdit }: Props): JSX.Element {
+  const [values, setValues] = useState<TunnelFormValues>(() =>
+    editing ? formValuesFromTunnel(editing) : defaultTunnelInput("local", sessions[0]?.id ?? 0),
+  );
   const [error, setError] = useState<string | null>(null);
+  const title = editing ? "Editar túnel" : "Nuevo túnel";
 
   function set<K extends keyof TunnelFormValues>(key: K, value: TunnelFormValues[K]): void {
     setValues((v) => ({ ...v, [key]: value }));
   }
 
   function handleKind(kind: TunnelFormValues["kind"]): void {
-    setValues((v) => ({ ...defaultTunnelInput(kind, v.sessionId), name: v.name, bindPort: v.bindPort, remotePort: v.remotePort, targetHost: v.targetHost, targetPort: v.targetPort, allowLan: v.allowLan, autoStart: v.autoStart }));
+    setValues((v) =>
+      withLanBind(
+        {
+          ...defaultTunnelInput(kind, v.sessionId),
+          name: v.name,
+          bindPort: v.bindPort,
+          remotePort: v.remotePort,
+          targetHost: v.targetHost,
+          targetPort: v.targetPort,
+          allowLan: v.allowLan,
+          autoStart: v.autoStart,
+        },
+        v.allowLan,
+      ),
+    );
   }
 
-  async function submit(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
     const msg = validateTunnelInput(values);
-    if (msg) { setError(msg); return; }
+    if (msg !== null) {
+      setError(msg);
+      return;
+    }
     setError(null);
     try {
-      await onSave(toTunnelInput(values));
-      setValues((v) => ({ ...defaultTunnelInput(v.kind, v.sessionId) }));
+      await onSave(toTunnelInput(values, editing?.id));
+      if (editing) onCancelEdit?.();
+      else setValues((v) => ({ ...defaultTunnelInput(v.kind, v.sessionId) }));
     } catch (err) {
+      // TunnelsView ya registra este fallo con logUiError; aquí solo se muestra.
       setError(err instanceof Error ? err.message : String(err));
     }
   }
 
   return (
-    <form aria-label="Nuevo túnel" onSubmit={(e) => void submit(e)}>
-      <label>Sesión
+    <form aria-label={title} onSubmit={(event) => void submit(event)}>
+      <h3>{title}</h3>
+      <label>
+        Sesión
         <select value={String(values.sessionId)} onChange={(e) => set("sessionId", Number(e.target.value))}>
           {sessions.map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
         </select>
       </label>
-      <label>Tipo
+      <label>
+        Tipo
         <select value={values.kind} onChange={(e) => handleKind(e.target.value as TunnelFormValues["kind"])}>
           {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
         </select>
@@ -62,11 +106,38 @@ export function TunnelForm({ sessions, onSave }: Props): JSX.Element {
           <label>Puerto destino<input value={values.targetPort} onChange={(e) => set("targetPort", e.target.value)} /></label>
         </>
       )}
-      <label><input type="checkbox" checked={values.allowLan} onChange={(e) => set("allowLan", e.target.checked)} />Permitir LAN</label>
+      <label>
+        <input
+          type="checkbox"
+          checked={values.allowLan}
+          onChange={(e) => setValues((v) => withLanBind(v, e.target.checked))}
+        />
+        Permitir LAN
+      </label>
       {values.allowLan && <p role="note">Exponer en LAN permite conexiones desde tu red local.</p>}
-      <label><input type="checkbox" checked={values.autoStart} onChange={(e) => set("autoStart", e.target.checked)} />Iniciar al abrir la app</label>
-      {error && <p role="alert">{error}</p>}
-      <button type="submit">Crear túnel</button>
+      {values.allowLan && values.kind === "remote" && (
+        <label>
+          En el servidor
+          <select value={values.remoteBind} onChange={(e) => set("remoteBind", e.target.value)}>
+            <option value="localhost">localhost</option>
+            <option value="allInterfaces">todas las interfaces</option>
+          </select>
+        </label>
+      )}
+      {values.allowLan && values.kind !== "remote" && (
+        <label>Escuchar en<input value={values.bindAddress} onChange={(e) => set("bindAddress", e.target.value)} /></label>
+      )}
+      <label>
+        <input type="checkbox" checked={values.autoStart} onChange={(e) => set("autoStart", e.target.checked)} />
+        Iniciar al abrir la app
+      </label>
+      {error !== null && <p role="alert">{error}</p>}
+      <button type="submit">{editing ? "Guardar túnel" : "Crear túnel"}</button>
+      {editing && (
+        <button type="button" onClick={onCancelEdit}>
+          Cancelar
+        </button>
+      )}
     </form>
   );
 }
