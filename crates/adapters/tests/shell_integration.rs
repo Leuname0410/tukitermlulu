@@ -142,7 +142,8 @@ async fn integrated(
 #[tokio::test]
 async fn should_track_cd_and_hide_injection_when_os_selects_bash() {
     let tmp = RemotePath::new("/tmp").unwrap();
-    let (transport, connection, channel, _sink, state) = integrated("tuki-bash", ServerOs::Linux).await;
+    let (transport, connection, channel, _sink, state) =
+        integrated("tuki-bash", ServerOs::Linux).await;
     transport.write(channel, b"cd /tmp\n").await.unwrap();
     wait_for(&state, "cwd /tmp", |s| {
         *s.cwd.lock().unwrap() == Some(tmp.clone())
@@ -163,7 +164,12 @@ async fn should_keep_default_shell_working_when_no_shell_is_selected() {
     let (transport, connection) = connect("tuki").await;
     let (sink, state) = FilteredSink::new();
     let channel = transport
-        .open_pty(connection.id, PtySize::new(24, 80).unwrap(), Box::new(sink), None)
+        .open_pty(
+            connection.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
     transport.write(channel, b"echo ok\n").await.unwrap();

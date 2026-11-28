@@ -790,7 +790,7 @@ mod tests {
     impl SshTransport for FakeTransport {
         async fn connect(&self, _: &Host) -> Result<Connected, TransportError> { let mut st = self.state.lock().unwrap(); st.connects += 1; Ok(Connected { id: ConnectionId::new(10 + st.connects as u64), fingerprint: fp() }) }
         async fn authenticate(&self, _: ConnectionId, credential: Credential) -> Result<(), TransportError> { let mut st = self.state.lock().unwrap(); st.auths += 1; if let Credential::Password(secret) = credential { st.credentials.push(secret.expose().to_owned()); } st.outcomes.pop_front().unwrap_or(Ok(())) }
-        async fn open_pty(&self, _: ConnectionId, _: PtySize, _: Box<dyn PtySink>) -> Result<ChannelId, TransportError> { Err(TransportError::NotConnected) }
+        async fn open_pty(&self, _: ConnectionId, _: PtySize, _: Box<dyn PtySink>, _: Option<&'static str>) -> Result<ChannelId, TransportError> { Err(TransportError::NotConnected) }
         async fn exec(&self, _: ConnectionId, _: &str) -> Result<ExecOutput, TransportError> { Err(TransportError::NotConnected) }
         async fn write(&self, _: ChannelId, _: &[u8]) -> Result<(), TransportError> { Err(TransportError::NotConnected) }
         async fn resize(&self, _: ChannelId, _: PtySize) -> Result<(), TransportError> { Err(TransportError::NotConnected) }
@@ -810,7 +810,7 @@ mod tests {
             self.inner.connect(host).await
         }
         async fn authenticate(&self, connection: ConnectionId, credential: Credential) -> Result<(), TransportError> { self.inner.authenticate(connection, credential).await }
-        async fn open_pty(&self, connection: ConnectionId, size: PtySize, sink: Box<dyn PtySink>) -> Result<ChannelId, TransportError> { self.inner.open_pty(connection, size, sink).await }
+        async fn open_pty(&self, connection: ConnectionId, size: PtySize, sink: Box<dyn PtySink>, command: Option<&'static str>) -> Result<ChannelId, TransportError> { self.inner.open_pty(connection, size, sink, command).await }
         async fn exec(&self, connection: ConnectionId, command: &str) -> Result<ExecOutput, TransportError> { self.inner.exec(connection, command).await }
         async fn write(&self, channel: ChannelId, data: &[u8]) -> Result<(), TransportError> { self.inner.write(channel, data).await }
         async fn resize(&self, channel: ChannelId, size: PtySize) -> Result<(), TransportError> { self.inner.resize(channel, size).await }

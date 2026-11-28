@@ -2,11 +2,13 @@
 
 use std::future::Future;
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::task::{Context, Poll, Waker};
 
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::prelude::*;
+use tuki_application::connect_session::{ConnectOutcome, ConnectRequest, ConnectSession};
+use tuki_application::shell_integration::{SelectShell, ShellChoice};
 use tuki_core::auth::AuthMethod;
 use tuki_core::host::{Host, Hostname, Port, Username};
 use tuki_core::ports::{
@@ -18,8 +20,6 @@ use tuki_core::session::{Session, SessionId};
 use tuki_core::shell::{
     PROBE_COMMAND, ServerOs, ShellKind, classify_os, integration_line, shell_for,
 };
-use tuki_application::connect_session::{ConnectOutcome, ConnectRequest, ConnectSession};
-use tuki_application::shell_integration::{SelectShell, ShellChoice};
 
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut context = Context::from_waker(Waker::noop());
@@ -119,7 +119,7 @@ fn should_select_a_shell_when_os_is_known_and_shell_exists() {
     ] {
         let transport = probed(os, 0);
         let choice = block_on(SelectShell::new(&transport).execute(ConnectionId::new(1), true));
-        assert_eq!(choice.command.as_deref(), Some(command), "{os:?}");
+        assert_eq!(choice.command, Some(command), "{os:?}");
         assert_eq!(choice.injection, integration_line(shell), "{os:?}");
     }
 }
@@ -140,34 +140,64 @@ fn should_skip_probes_when_integration_is_disabled() {
 }
 
 /// Mocks de conexión que comprueban el comando pasado a `open_pty`.
-fn wired(expected: Option<&'static str>, os: Option<&'static str>) -> ConnectSession<MockSshTransport, MockHostKeyVerifier, MockKeyLoader, MockSecretStore> {
+fn wired(
+    expected: Option<&'static str>,
+    os: Option<&'static str>,
+) -> ConnectSession<MockSshTransport, MockHostKeyVerifier, MockKeyLoader, MockSecretStore> {
     let mut transport = MockSshTransport::new();
     transport.expect_connect().once().returning(|_| {
-        Box::pin(async { Ok(Connected { id: ConnectionId::new(1), fingerprint: fp() }) })
+        Box::pin(async {
+            Ok(Connected {
+                id: ConnectionId::new(1),
+                fingerprint: fp(),
+            })
+        })
     });
-    transport.expect_authenticate().once().returning(|_, _| Box::pin(async { Ok(()) }));
+    transport
+        .expect_authenticate()
+        .once()
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     match os {
         Some(os) => {
             let os = os.to_owned();
-            transport.expect_exec().withf(|_, command| command == PROBE_COMMAND)
-                .returning(move |_, _| { let os = os.clone(); Box::pin(async { Ok(output(&os, 0)) }) });
-            transport.expect_exec().withf(|_, command| command != PROBE_COMMAND)
+            transport
+                .expect_exec()
+                .withf(|_, command| command == PROBE_COMMAND)
+                .returning(move |_, _| {
+                    let os = os.clone();
+                    Box::pin(async move { Ok(output(&os, 0)) })
+                });
+            transport
+                .expect_exec()
+                .withf(|_, command| command != PROBE_COMMAND)
                 .returning(|_, _| Box::pin(async { Ok(output("/usr/bin/shell", 0)) }));
         }
         None => {
             transport.expect_exec().times(0);
         }
     }
-    transport.expect_open_pty().once().returning(move |_, _, _, command| {
-        assert_eq!(command, expected);
-        Box::pin(async { Ok(ChannelId::new(2)) })
-    });
-    transport.expect_close().times(0).returning(|_| Box::pin(async { Ok(()) }));
+    transport
+        .expect_open_pty()
+        .once()
+        .returning(move |_, _, _, command| {
+            assert_eq!(command, expected);
+            Box::pin(async { Ok(ChannelId::new(2)) })
+        });
+    transport
+        .expect_close()
+        .times(0)
+        .returning(|_| Box::pin(async { Ok(()) }));
     let mut verifier = MockHostKeyVerifier::new();
-    verifier.expect_verify().once().returning(|_, _| Box::pin(async { Ok(HostKeyStatus::Known) }));
+    verifier
+        .expect_verify()
+        .once()
+        .returning(|_, _| Box::pin(async { Ok(HostKeyStatus::Known) }));
     let keys = MockKeyLoader::new();
     let mut secrets = MockSecretStore::new();
-    secrets.expect_get().times(0).returning(|_| Box::pin(async { Ok(None) }));
+    secrets
+        .expect_get()
+        .times(0)
+        .returning(|_| Box::pin(async { Ok(None) }));
     ConnectSession::new(transport, verifier, keys, secrets)
 }
 
@@ -183,19 +213,29 @@ fn request<'a>(session: &'a Session, password: Option<&'a SecretString>) -> Conn
 }
 
 #[test]
-fn should_open_the_selected_shell_and_return_its_injection_when_server_is_linux() {
-    let use_case = wired(Some("bash -l"), Some("Linux\n"));
-    let session = session(true);
-    let password = SecretString::new("pw");
-    let outcome = block_on(use_case.execute(ConnectRequest {
-        password: Some(&password),
-        ..request(&session, None)
-    }))
-    .unwrap();
-    assert!(
-        matches!(&outcome, ConnectOutcome::Connected { injection: Some(line), .. } if *line == integration_line(ShellKind::Bash).unwrap()),
-        "{outcome:?}"
-    );
+fn should_open_the_selected_shell_and_return_its_injection_when_server_os_is_known() {
+    for (os, command, shell) in [
+        ("Linux\n", "bash -l", ShellKind::Bash),
+        ("Darwin\n", "zsh -l", ShellKind::Zsh),
+        (
+            "Windows_NT\r\n",
+            "powershell -NoLogo",
+            ShellKind::PowerShell,
+        ),
+    ] {
+        let use_case = wired(Some(command), Some(os));
+        let session = session(true);
+        let password = SecretString::new("pw");
+        let outcome = block_on(use_case.execute(ConnectRequest {
+            password: Some(&password),
+            ..request(&session, None)
+        }))
+        .unwrap();
+        assert!(
+            matches!(&outcome, ConnectOutcome::Connected { injection: Some(line), .. } if *line == integration_line(shell).unwrap()),
+            "{os:?}: {outcome:?}"
+        );
+    }
 }
 
 #[test]
@@ -209,7 +249,13 @@ fn should_open_default_shell_without_injection_when_os_is_unknown() {
     }))
     .unwrap();
     assert!(
-        matches!(outcome, ConnectOutcome::Connected { injection: None, .. }),
+        matches!(
+            outcome,
+            ConnectOutcome::Connected {
+                injection: None,
+                ..
+            }
+        ),
         "{outcome:?}"
     );
 }
@@ -225,19 +271,26 @@ fn should_open_default_shell_without_probes_when_session_disables_integration() 
     }))
     .unwrap();
     assert!(
-        matches!(outcome, ConnectOutcome::Connected { injection: None, .. }),
+        matches!(
+            outcome,
+            ConnectOutcome::Connected {
+                injection: None,
+                ..
+            }
+        ),
         "{outcome:?}"
     );
 }
 
-#[derive(Clone, Default)]
-struct MemoryWriter(Arc<Mutex<Vec<u8>>>);
+static LOG_BUFFER: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static LOG_SUBSCRIBER: std::sync::Once = std::sync::Once::new();
 
-struct MemoryGuard(Arc<Mutex<Vec<u8>>>);
+struct GlobalWriter;
+struct GlobalGuard;
 
-impl Write for MemoryGuard {
+impl Write for GlobalGuard {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        LOG_BUFFER.lock().unwrap().extend_from_slice(buf);
         Ok(buf.len())
     }
 
@@ -246,32 +299,31 @@ impl Write for MemoryGuard {
     }
 }
 
-impl<'a> MakeWriter<'a> for MemoryWriter {
-    type Writer = MemoryGuard;
+impl<'a> MakeWriter<'a> for GlobalWriter {
+    type Writer = GlobalGuard;
     fn make_writer(&'a self) -> Self::Writer {
-        MemoryGuard(Arc::clone(&self.0))
+        GlobalGuard
     }
 }
 
 #[test]
 fn should_log_shell_selection_when_a_shell_is_chosen() {
-    let writer = MemoryWriter::default();
-    let buffer = Arc::clone(&writer.0);
-    let subscriber = tracing_subscriber::registry().with(
-        tracing_subscriber::fmt::layer()
-            .with_writer(writer)
-            .with_ansi(false)
-            .without_time()
-            .with_target(false),
-    );
-    tracing::subscriber::with_default(subscriber, || {
-        tracing::callsite::rebuild_interest_cache();
-        let transport = probed("Linux\n", 0);
-        block_on(SelectShell::new(&transport).execute(ConnectionId::new(1), true));
+    LOG_SUBSCRIBER.call_once(|| {
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(GlobalWriter)
+                .with_ansi(false)
+                .without_time()
+                .with_target(false),
+        );
+        tracing::subscriber::set_global_default(subscriber).expect("un único subscriptor global");
     });
-    let logged = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
-    assert!(logged.contains("event=shell"), "{logged}");
-    assert!(logged.contains("operation=select"), "{logged}");
-    assert!(logged.contains("os=Linux"), "{logged}");
-    assert!(logged.contains("shell=Bash"), "{logged}");
+    LOG_BUFFER.lock().unwrap().clear();
+    let transport = probed("Linux\n", 0);
+    block_on(SelectShell::new(&transport).execute(ConnectionId::new(1), true));
+    let logged = String::from_utf8(LOG_BUFFER.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains(r#"event="shell""#), "{logged}");
+    assert!(logged.contains(r#"operation="select""#), "{logged}");
+    assert!(logged.contains(r#"os=Linux"#), "{logged}");
+    assert!(logged.contains(r#"shell=Bash"#), "{logged}");
 }

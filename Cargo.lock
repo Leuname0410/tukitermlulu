@@ -5786,6 +5786,8 @@ version = "0.1.0"
 dependencies = [
  "mockall",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
  "tuki-core",
 ]
 

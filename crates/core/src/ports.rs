@@ -206,11 +206,13 @@ pub trait SshTransport: Send + Sync {
         conn: ConnectionId,
         credential: Credential,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    /// Abre un PTY: `None` pide la shell de login; `Some(cmd)` ejecuta `cmd` en el canal.
     fn open_pty(
         &self,
         conn: ConnectionId,
         size: PtySize,
         sink: Box<dyn PtySink>,
+        command: Option<&'static str>,
     ) -> impl Future<Output = Result<ChannelId, TransportError>> + Send;
     /// Ejecuta un comando en un canal aparte, sin tocar el PTY del usuario.
     fn exec(
@@ -523,14 +525,17 @@ mod tests {
             .withf(|bytes| *bytes == *b"ok")
             .returning(|_| ());
         let mut mock = MockSshTransport::new();
-        mock.expect_open_pty().once().returning(|_, _, mut sink| {
-            sink.data(b"ok");
-            Box::pin(async { Ok(ChannelId::new(2)) })
-        });
+        mock.expect_open_pty()
+            .once()
+            .returning(|_, _, mut sink, _| {
+                sink.data(b"ok");
+                Box::pin(async { Ok(ChannelId::new(2)) })
+            });
         let channel = block_on(mock.open_pty(
             ConnectionId::new(1),
             PtySize { rows: 24, cols: 80 },
             Box::new(sink),
+            None,
         ))
         .unwrap();
         assert_eq!(channel, ChannelId::new(2));
@@ -544,15 +549,18 @@ mod tests {
             .withf(|status| *status == Some(0))
             .returning(|_| ());
         let mut mock = MockSshTransport::new();
-        mock.expect_open_pty().once().returning(|_, _, mut sink| {
-            sink.closed(Some(0));
-            Box::pin(async { Ok(ChannelId::new(3)) })
-        });
+        mock.expect_open_pty()
+            .once()
+            .returning(|_, _, mut sink, _| {
+                sink.closed(Some(0));
+                Box::pin(async { Ok(ChannelId::new(3)) })
+            });
         assert!(
             block_on(mock.open_pty(
                 ConnectionId::new(1),
                 PtySize { rows: 24, cols: 80 },
                 Box::new(sink),
+                None,
             ))
             .is_ok()
         );

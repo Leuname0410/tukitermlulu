@@ -249,6 +249,7 @@ impl From<ConnectOutcome> for ConnectResponse {
             ConnectOutcome::Connected {
                 connection,
                 channel,
+                injection: _,
             } => Self::Connected {
                 connection_id: connection.get(),
                 channel_id: channel.get(),
@@ -459,6 +460,10 @@ pub async fn connect(
         .execute(TabId::new(tab_id), request)
         .await
         .map_err(CommandError::from_connect)?;
+    let injection = match &outcome {
+        ConnectOutcome::Connected { injection, .. } => injection.clone(),
+        _ => None,
+    };
     let response = ConnectResponse::from(outcome);
     let connected_ids = match &response {
         ConnectResponse::Connected {
@@ -467,9 +472,7 @@ pub async fn connect(
         } => Some((*connection_id, *channel_id)),
         _ => None,
     };
-    if session.shell_integration
-        && let Some((connection_id, channel_id)) = connected_ids
-    {
+    if let (Some(injection), Some((connection_id, channel_id))) = (injection, connected_ids) {
         let transport = Arc::new(state.transport.clone());
         let task_output = Arc::clone(&output);
         let task_filter = Arc::clone(&filter);
@@ -477,8 +480,8 @@ pub async fn connect(
         tauri::async_runtime::spawn(async move {
             integrate(
                 transport,
-                ConnectionId::new(connection_id),
-                ChannelId::new(channel_id),
+                (ConnectionId::new(connection_id), ChannelId::new(channel_id)),
+                injection,
                 task_clock,
                 task_filter,
                 HookTiming::default(),
@@ -764,7 +767,7 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        use tuki_core::ports::{ExecOutput, MockSshTransport};
+        use tuki_core::ports::MockSshTransport;
 
         let filter = Arc::new(Mutex::new(EchoFilter::new()));
         let output_bytes = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -792,15 +795,6 @@ mod tests {
         // La shell ecoa la línea inyectada mientras el filtro está activo.
         let echo_filter = Arc::clone(&filter);
         let mut transport = MockSshTransport::new();
-        transport.expect_exec().once().returning(|_, _| {
-            Box::pin(async {
-                Ok(ExecOutput {
-                    stdout: b"::/bin/bash".to_vec(),
-                    stderr: Vec::new(),
-                    status: Some(0),
-                })
-            })
-        });
         transport.expect_write().once().returning(move |_, _| {
             echo_filter.lock().unwrap().push(b"eco oculto");
             Box::pin(async { Ok(()) })
@@ -817,8 +811,8 @@ mod tests {
         let flush_output = Arc::clone(&output);
         block_on(integrate(
             Arc::new(transport),
-            ConnectionId::new(1),
-            ChannelId::new(2),
+            (ConnectionId::new(1), ChannelId::new(2)),
+            " __tuki_osc7\r".to_owned(),
             clock,
             filter,
             HookTiming {
@@ -948,6 +942,7 @@ mod tests {
         let connected: ConnectResponse = ConnectOutcome::Connected {
             connection: ConnectionId::new(1),
             channel: ChannelId::new(2),
+            injection: None,
         }
         .into();
         assert_eq!(

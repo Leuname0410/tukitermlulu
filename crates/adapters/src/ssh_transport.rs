@@ -575,7 +575,18 @@ impl SshTransport for RusshTransport {
         conn: ConnectionId,
         size: PtySize,
         sink: Box<dyn PtySink>,
+        command: Option<&'static str>,
     ) -> Result<ChannelId, TransportError> {
+        if command.is_some() {
+            // T-70e ejecutará `command` en el canal con PTY; hoy se rechaza de forma tipada.
+            tracing::warn!(
+                event = "open_pty",
+                operation = "open_pty",
+                connection = conn.get(),
+                kind = "command_not_supported"
+            );
+            return Err(TransportError::OpenPty);
+        }
         let channel = {
             let connection = {
                 let connections = self.inner.connections.lock().await;

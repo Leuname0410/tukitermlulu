@@ -126,7 +126,7 @@ mod tests {
 
     fn session(auth: AuthMethod) -> Session {
         let host = Host { hostname: Hostname::new("example.com").unwrap(), port: Port::default(), username: Username::new("alice").unwrap() };
-        Session::new(SessionId::new(7), "srv", host, auth, None).unwrap()
+        Session::new(SessionId::new(7), "srv", host, auth, None).unwrap().with_shell_integration(false)
     }
     fn key_session() -> Session { session(AuthMethod::PublicKey { key: KeyRef::new("~/.ssh/id_ed25519").unwrap(), has_passphrase: true }) }
     fn password_session() -> Session { session(AuthMethod::Password { remember: false }) }
@@ -146,7 +146,7 @@ mod tests {
         let mut transport = MockSshTransport::new();
         transport.expect_connect().returning(|_| Box::pin(async { Ok(Connected { id: ConnectionId::new(1), fingerprint: fp() }) }));
         transport.expect_authenticate().returning(|_, _| Box::pin(async { Ok(()) }));
-        transport.expect_open_pty().returning(|_, _, _| Box::pin(async { Ok(ChannelId::new(2)) }));
+        transport.expect_open_pty().returning(|_, _, _, _| Box::pin(async { Ok(ChannelId::new(2)) }));
         transport.expect_close().returning(|_| Box::pin(async { Ok(()) }));
         let mut verifier = MockHostKeyVerifier::new();
         verifier.expect_verify().returning(move |_, _| Box::pin(async move { Ok(status) }));

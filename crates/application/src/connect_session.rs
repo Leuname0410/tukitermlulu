@@ -9,6 +9,7 @@ use tuki_core::session::Session;
 use crate::establish_connection::{
     EstablishConnection, EstablishOutcome, EstablishRequest, close_on_failure,
 };
+use crate::shell_integration::SelectShell;
 
 pub use crate::establish_connection::ConnectError;
 
@@ -31,6 +32,8 @@ pub enum ConnectOutcome {
     Connected {
         connection: ConnectionId,
         channel: ChannelId,
+        /// Línea de integración a inyectar en el PTY, si se seleccionó una shell.
+        injection: Option<String>,
     },
     NeedsHostKeyApproval {
         fingerprint: HostKeyFingerprint,
@@ -71,8 +74,11 @@ where
             EstablishOutcome::NeedsPassword => return Ok(ConnectOutcome::NeedsPassword),
             EstablishOutcome::NeedsPassphrase => return Ok(ConnectOutcome::NeedsPassphrase),
         };
-        match self.establish.transport().open_pty(connection, request.pty_size, request.sink).await {
-            Ok(channel) => Ok(ConnectOutcome::Connected { connection, channel }),
+        let choice = SelectShell::new(self.establish.transport())
+            .execute(connection, request.session.shell_integration).await;
+        let opened = self.establish.transport().open_pty(connection, request.pty_size, request.sink, choice.command).await;
+        match opened {
+            Ok(channel) => Ok(ConnectOutcome::Connected { connection, channel, injection: choice.injection }),
             Err(error) => close_on_failure(self.establish.transport(), connection, Err(ConnectError::Transport(error))).await,
         }
     }
@@ -99,7 +105,7 @@ mod tests {
 
     fn session(auth: AuthMethod) -> Session {
         let host = Host { hostname: Hostname::new("example.com").unwrap(), port: Port::default(), username: Username::new("alice").unwrap() };
-        Session::new(SessionId::new(7), "srv", host, auth, None).unwrap()
+        Session::new(SessionId::new(7), "srv", host, auth, None).unwrap().with_shell_integration(false)
     }
     fn password_session(remember: bool) -> Session { session(AuthMethod::Password { remember }) }
     fn key_session() -> Session { session(AuthMethod::PublicKey { key: KeyRef::new("~/.ssh/id_ed25519").unwrap(), has_passphrase: false }) }
@@ -127,7 +133,7 @@ mod tests {
         } else {
             transport.expect_authenticate().once().in_sequence(&mut seq).withf(|_, credential| matches!(credential, Credential::PublicKey(_))).returning(|_, _| Box::pin(async { Ok(()) }));
         }
-        transport.expect_open_pty().once().in_sequence(&mut seq).returning(|_, _, _| Box::pin(async { Ok(ChannelId::new(2)) }));
+        transport.expect_open_pty().once().in_sequence(&mut seq).returning(|_, _, _, _| Box::pin(async { Ok(ChannelId::new(2)) }));
         transport.expect_close().times(0).returning(|_| Box::pin(async { Ok(()) }));
         (transport, verifier, keys)
     }
@@ -165,8 +171,8 @@ mod tests {
             } else {
                 transport.expect_authenticate().times(self.auth).returning(|_, credential| { assert!(matches!(credential, Credential::PublicKey(_))); Box::pin(async { Ok(()) }) });
             }
-            if self.pty_fail { transport.expect_open_pty().times(self.pty).returning(|_, _, _| Box::pin(async { Err(TransportError::OpenPty) })); }
-            else { transport.expect_open_pty().times(self.pty).returning(|_, _, _| Box::pin(async { Ok(ChannelId::new(2)) })); }
+            if self.pty_fail { transport.expect_open_pty().times(self.pty).returning(|_, _, _, _| Box::pin(async { Err(TransportError::OpenPty) })); }
+            else { transport.expect_open_pty().times(self.pty).returning(|_, _, _, _| Box::pin(async { Ok(ChannelId::new(2)) })); }
             transport.expect_close().times(self.close).returning(|_| Box::pin(async { Ok(()) }));
             let mut secrets = MockSecretStore::new();
             let stored = self.stored.map(str::to_owned);
@@ -184,7 +190,7 @@ mod tests {
         let (transport, verifier, keys) = sequenced(HostKeyStatus::Known, 0, Some("typed-secret"));
         let use_case = ConnectSession::new(transport, verifier, keys, empty_secrets());
         let outcome = block_on(use_case.execute(request(&session, Some(&password), None, None))).unwrap();
-        assert!(matches!(outcome, ConnectOutcome::Connected { connection, channel } if connection == conn() && channel == chan()));
+        assert!(matches!(outcome, ConnectOutcome::Connected { connection, channel, injection: None } if connection == conn() && channel == chan()));
     }
 
     #[test]

@@ -362,7 +362,12 @@ async fn should_receive_echo_when_writing_to_pty() {
     let (transport, connected) = authenticated_host().await;
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
 
@@ -378,7 +383,12 @@ async fn should_report_exit_status_when_shell_exits() {
     let (transport, connected) = authenticated_host().await;
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
 
@@ -393,7 +403,12 @@ async fn should_observe_new_size_when_resizing_pty() {
     let (transport, connected) = authenticated_host().await;
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
 
@@ -413,7 +428,12 @@ async fn should_reject_write_when_channel_is_closed() {
     let (transport, connected) = authenticated_host().await;
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
 
@@ -431,7 +451,12 @@ async fn should_notify_close_when_connection_is_closed_with_open_pty() {
     let (transport, connected) = authenticated_host().await;
     let (sink, state) = RecordingSink::new();
     transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink))
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
 

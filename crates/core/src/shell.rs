@@ -1,61 +1,57 @@
-//! Constantes y funciones puras de protocolo de la integración de shell (OSC 7 / marcador listo).
+//! Constantes y funciones puras de la integración de shell (OSC 7 / marcador listo).
 //! No hacen I/O: las comparten `application` y `adapters` (ADR-002).
 
 use crate::ports::ExecOutput;
 
-/// Sonda ejecutada por un canal `exec` aparte, sin tocar el PTY del usuario.
-pub const PROBE_COMMAND: &str = "echo %COMSPEC%::$PSVersionTable::$0::$SHELL";
+/// Sonda del sistema operativo remoto, ejecutada en un canal `exec` aparte.
+pub const PROBE_COMMAND: &str = "uname -s 2>/dev/null || echo %OS%";
 
 /// Marcador único que delimita el final de la inyección silenciosa (BEL).
 pub const READY_MARKER: &[u8] = b"\x1b]777;tuki-ready\x07";
 
-/// Marcador alternativo terminado en ST (`ESC \`), emitido por el `prompt` de `cmd.exe`.
-/// El filtro de eco debe aceptar ambos: `READY_MARKER` y `READY_MARKER_ST`.
+/// Marcador alternativo terminado en ST (`ESC \`); el filtro de eco lo acepta también.
 pub const READY_MARKER_ST: &[u8] = b"\x1b]777;tuki-ready\x1b\\";
 
-/// Shell remota detectada a partir de la sonda.
+/// Sistema operativo del servidor, detectado con `PROBE_COMMAND`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerOs {
+    Linux,
+    MacOs,
+    Windows,
+    Unknown,
+}
+
+/// Shell que la app abre por SSH cuando se conoce el sistema operativo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellKind {
     Bash,
     Zsh,
-    Fish,
     PowerShell,
-    Cmd,
     Unknown,
 }
 
-/// Clasifica la shell a partir de stdout y stderr de la sonda.
-pub fn classify(output: &ExecOutput) -> ShellKind {
-    let stdout = String::from_utf8_lossy(&output.stdout).to_lowercase();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
-    let combined = format!("{stdout}\n{stderr}");
-
-    if combined.contains("cmd.exe") && !combined.contains("::$0") {
-        return ShellKind::Cmd;
-    }
-    if combined.contains("%comspec%")
-        && (combined.contains("psversion") || combined.contains("system.collections.hashtable"))
+/// Clasifica el sistema operativo a partir de la salida estándar de la sonda.
+pub fn classify_os(output: &ExecOutput) -> ServerOs {
+    match String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
     {
-        return ShellKind::PowerShell;
+        "linux" => ServerOs::Linux,
+        "darwin" => ServerOs::MacOs,
+        "windows_nt" => ServerOs::Windows,
+        _ => ServerOs::Unknown,
     }
-    if stderr.contains("fish:") {
-        return ShellKind::Fish;
-    }
+}
 
-    // En la sonda, los dos últimos valores separados por `::` son `$0` y `$SHELL`.
-    let tail = |suffix: &str| {
-        stdout
-            .rsplit("::")
-            .filter(|part| !part.is_empty() && !part.contains('%'))
-            .any(|part| part.trim_end().ends_with(suffix))
-    };
-    if tail("zsh") {
-        return ShellKind::Zsh;
+/// Shell y comando de arranque para el sistema operativo indicado.
+pub fn shell_for(os: ServerOs) -> Option<(ShellKind, &'static str)> {
+    match os {
+        ServerOs::Linux => Some((ShellKind::Bash, "bash -l")),
+        ServerOs::MacOs => Some((ShellKind::Zsh, "zsh -l")),
+        ServerOs::Windows => Some((ShellKind::PowerShell, "powershell -NoLogo")),
+        ServerOs::Unknown => None,
     }
-    if tail("bash") {
-        return ShellKind::Bash;
-    }
-    ShellKind::Unknown
 }
 
 /// Construye la línea de integración para la shell dada; `Unknown` no se inyecta.
@@ -73,18 +69,9 @@ pub fn integration_line(shell: ShellKind) -> Option<String> {
             r#"; precmd_functions+=(__tuki_osc7); __tuki_osc7; printf '\033]777;tuki-ready\007\r\033[K'"#,
             "\r",
         ),
-        ShellKind::Fish => concat!(
-            r#" function __tuki_osc7 --on-variable PWD; printf '\e]7;file://%s%s\a' (hostname) $PWD; end"#,
-            r#"; __tuki_osc7; printf '\e]777;tuki-ready\a\r\e[K'"#,
-            "\r",
-        ),
         ShellKind::PowerShell => concat!(
             r#" Write-Host -NoNewline "$([char]27)]7;file:///$($PWD.Path.Replace('\','/'))$([char]7)"; $tukiOriginalPrompt = $function:prompt; function global:prompt { Write-Host -NoNewline "$([char]27)]7;file:///$($PWD.Path.Replace('\','/'))$([char]7)"; & $tukiOriginalPrompt }"#,
             r#"; Clear-History -Count 1 -Newest; Write-Host -NoNewline "$([char]27)]777;tuki-ready$([char]7)$([char]13)$([char]27)[K""#,
-            "\r",
-        ),
-        ShellKind::Cmd => concat!(
-            r#"prompt $E]7;file:///$P$E\$E]777;tuki-ready$E\$E[2K$E[G$P$G"#,
             "\r",
         ),
         ShellKind::Unknown => return None,

@@ -270,7 +270,12 @@ async fn should_keep_terminal_working_when_sftp_is_used_over_same_connection() {
     let directory = unique_path();
     let (sink, state) = RecordingSink::new();
     let channel = transport
-        .open_pty(connected.id, PtySize::new(24, 80).unwrap(), Box::new(sink), None)
+        .open_pty(
+            connected.id,
+            PtySize::new(24, 80).unwrap(),
+            Box::new(sink),
+            None,
+        )
         .await
         .unwrap();
 
