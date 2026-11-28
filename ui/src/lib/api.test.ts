@@ -12,7 +12,12 @@ import {
   type SessionDto,
   type SessionInput,
   type TransferDto,
+  type TunnelDto,
+  type TunnelInput,
+  type TunnelStartResponse,
   cancelTransfer,
+  deleteTunnel,
+  listTunnels,
   logUiError,
   clearTransfers,
   closeTab,
@@ -32,6 +37,7 @@ import {
   listTransfers,
   onFileDrop,
   onTransfers,
+  onTunnels,
   saveFolder,
   sftpChmod,
   sftpHome,
@@ -39,6 +45,8 @@ import {
   sftpMkdir,
   sftpRemove,
   sftpRename,
+  startTunnel,
+  stopTunnel,
   terminalResize,
   terminalWrite,
   updateSession,
@@ -159,6 +167,55 @@ const transferDto: TransferDto = {
   transferred: 4,
   total: 10,
   error: null,
+};
+
+const tunnelInput: TunnelInput = {
+  sessionId: 3,
+  name: "web",
+  kind: "local",
+  bindAddress: "127.0.0.1",
+  bindPort: 8080,
+  targetHost: "example.com",
+  targetPort: 80,
+  allowLan: false,
+  autoStart: true,
+};
+
+const tunnelRaw = {
+  id: 1,
+  sessionId: 3,
+  name: "web",
+  kind: "local",
+  bindAddress: "127.0.0.1",
+  bindPort: 8080,
+  remoteBind: null,
+  remotePort: null,
+  targetHost: "example.com",
+  targetPort: 80,
+  allowLan: false,
+  autoStart: true,
+  status: "stopped",
+  failure: null,
+  bytesIn: 0,
+  bytesOut: 0,
+  connections: 0,
+};
+
+const tunnelDto: TunnelDto = {
+  id: 1,
+  sessionId: 3,
+  name: "web",
+  kind: "local",
+  bindAddress: "127.0.0.1",
+  bindPort: 8080,
+  targetHost: "example.com",
+  targetPort: 80,
+  allowLan: false,
+  autoStart: true,
+  status: "stopped",
+  bytesIn: 0,
+  bytesOut: 0,
+  connections: 0,
 };
 
 describe("typed terminal api", () => {
@@ -601,6 +658,71 @@ describe("typed terminal api", () => {
       { kind: "drop", paths: ["a.txt", "b.txt"], x: 12, y: 22 },
       { kind: "leave" },
     ]);
+
+    unsubscribe();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("should invoke tunnel commands with camelCase arguments when managing tunnels", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce([tunnelRaw]);
+    expect(await listTunnels()).toEqual([tunnelDto]);
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(1, "tunnel_list");
+
+    vi.mocked(invoke).mockResolvedValueOnce(tunnelRaw);
+    expect(await saveTunnel(tunnelInput)).toEqual(tunnelDto);
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(2, "tunnel_save", { input: tunnelInput });
+
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await deleteTunnel(1);
+    await stopTunnel(1);
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(3, "tunnel_delete", { id: 1 });
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(4, "tunnel_stop", { id: 1 });
+
+    const needs: TunnelStartResponse = {
+      kind: "needs",
+      prompt: "host_key",
+      fingerprint: "SHA256:abc",
+    };
+    vi.mocked(invoke).mockResolvedValueOnce({ kind: "started" });
+    expect(await startTunnel(1, "pw", "pp", "SHA256:abc")).toEqual({ kind: "started" });
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(5, "tunnel_start", {
+      id: 1,
+      password: "pw",
+      passphrase: "pp",
+      approvedFingerprint: "SHA256:abc",
+    });
+
+    vi.mocked(invoke).mockResolvedValueOnce(needs);
+    expect(await startTunnel(2)).toEqual(needs);
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(6, "tunnel_start", {
+      id: 2,
+      password: null,
+      passphrase: null,
+      approvedFingerprint: null,
+    });
+
+    vi.mocked(invoke).mockResolvedValueOnce({ kind: "failed", failure: "port_in_use" });
+    expect(await startTunnel(3)).toEqual({ kind: "failed", failure: "port_in_use" });
+  });
+
+  it("should deliver only well-formed tunnel events when listening", async () => {
+    const unlisten = vi.fn();
+    vi.mocked(listen).mockResolvedValueOnce(unlisten);
+    const listener = vi.fn<(tunnels: TunnelDto[]) => void>();
+
+    const unsubscribe = await onTunnels(listener);
+
+    expect(vi.mocked(listen)).toHaveBeenCalledWith("tunnels", expect.any(Function));
+    const handler = vi.mocked(listen).mock.calls[0]?.[1] as unknown as (event: {
+      payload: unknown;
+    }) => void;
+    handler({ payload: [tunnelRaw] });
+    expect(listener).toHaveBeenCalledWith([tunnelDto]);
+
+    handler({ payload: { ...tunnelRaw, status: "unknown" } });
+    handler({ payload: { ...tunnelRaw, bytesIn: "muchos" } });
+    handler({ payload: null });
+    expect(listener).toHaveBeenCalledTimes(1);
 
     unsubscribe();
     expect(unlisten).toHaveBeenCalledTimes(1);

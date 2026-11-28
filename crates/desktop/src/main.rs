@@ -7,8 +7,7 @@ mod sftp;
 mod shell_hook;
 mod terminal;
 mod transfers;
-// El manager se cableará con los comandos en T-40g2; mientras tanto no se usa.
-#[allow(dead_code)]
+mod tunnel_commands;
 mod tunnels;
 mod ui_log;
 
