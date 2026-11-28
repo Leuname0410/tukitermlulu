@@ -174,7 +174,7 @@ describe("TunnelsView", () => {
     const sw = await screen.findByRole("switch", { name: "Activar DB" });
     fireEvent.click(sw);
 
-    await waitFor(() => expect(mocks.startTunnel).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(mocks.startTunnel).toHaveBeenCalledWith(1, undefined, undefined, undefined));
     const dialog = await screen.findByRole("dialog", { name: "Diálogo de secreto" });
     fireEvent.change(within(dialog).getByLabelText("Contraseña"), { target: { value: "secret" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Conectar" }));
@@ -184,15 +184,33 @@ describe("TunnelsView", () => {
       tunnelsHandler()([makeTunnel({ id: 1, name: "DB", status: "active" })]);
     });
     await waitFor(() =>
-      expect(screen.getByRole("switch", { name: "Activar Web" }).getAttribute("aria-checked")).toBe("false");
+      expect(screen.getByRole("switch", { name: "Activar DB" }).getAttribute("aria-checked")).toBe("true"),
+    );
+  });
+
+  it("should show invalid key failure and keep switch off when start fails", async () => {
+    const tunnel = makeTunnel({ id: 2, name: "Web", status: "stopped" });
+    mocks.listTunnels.mockResolvedValue([tunnel]);
+    mocks.startTunnel.mockResolvedValueOnce({ kind: "failed", failure: "invalid_key" });
+
+    render(<TunnelsView sessions={sessions} />);
+    const sw = await screen.findByRole("switch", { name: "Activar Web" });
+    fireEvent.click(sw);
+
+    await waitFor(() => expect(mocks.startTunnel).toHaveBeenCalledWith(2, undefined, undefined, undefined));
+    const row = sw.closest("li") ?? sw.parentElement;
+    expect(row).toBeTruthy();
+    await waitFor(() => expect(within(row as HTMLElement).getByRole("alert").textContent).toContain("Llave inválida"));
+    expect(screen.getByRole("switch", { name: "Activar Web" }).getAttribute("aria-checked")).toBe("false");
   });
 
   it("should show LAN warning when Permitir LAN is checked", async () => {
     render(<TunnelsView sessions={sessions} />);
     await waitFor(() => expect(mocks.listTunnels).toHaveBeenCalled());
-    const checkbox = screen.getByLabelText("Permitir LAN");
+    const checkbox = screen.getByLabelText("Permitir LAN") as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
     fireEvent.click(checkbox);
-    expect(screen.getByText(/LAN|red local|expon/i)).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/red local/i);
   });
 
   it("should call unlisten on unmount", async () => {

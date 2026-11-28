@@ -23,6 +23,7 @@ import { sessionTarget } from "./sessions/sessionTree";
 import { TabsView } from "./tabs/TabsView";
 import { createTabController, type TabController } from "./tabs/tabController";
 import { tabsReducer, type ConnectTarget, type Tab } from "./tabs/tabState";
+import { TunnelsView } from "./tunnels/TunnelsView";
 
 const DEFAULT_SIZE = { rows: 24, cols: 80 };
 
@@ -44,6 +45,7 @@ export default function App(): JSX.Element {
   const [diagnosticResult, setDiagnosticResult] = useState<
     { kind: "ok"; path: string } | { kind: "error"; message: string } | null
   >(null);
+  const [showTunnels, setShowTunnels] = useState(false);
   const pendingPasswordUpdates = useRef<Map<number, string>>(new Map());
   const [pendingUpdateVersion, setPendingUpdateVersion] = useState(0);
 
@@ -254,11 +256,15 @@ export default function App(): JSX.Element {
         >
           Exportar diagnóstico
         </button>
+        <button type="button" onClick={() => setShowTunnels((v) => !v)}>
+          Túneles
+        </button>
         {diagnosticResult?.kind === "ok" && (
           <p role="status">{`Diagnóstico exportado: ${diagnosticResult.path}`}</p>
         )}
         {diagnosticResult?.kind === "error" && <p role="alert">{diagnosticResult.message}</p>}
       </div>
+      {showTunnels && <TunnelsView sessions={sessions} />}
       <TabsView
         tabs={tabs}
         activeTabId={effectiveActive}
