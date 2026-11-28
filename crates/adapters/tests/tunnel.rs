@@ -147,6 +147,21 @@ async fn should_release_port_and_report_stopped_when_stopping_tunnel() {
 }
 
 #[tokio::test]
+async fn should_reject_duplicate_id_without_dropping_existing_tunnel() {
+    let id = TunnelId::new(5);
+    let port = free_port().await;
+    let other_port = free_port().await;
+    let (runner, conn, fake) = started(id.get(), port).await;
+    let result = runner
+        .start(conn, &local(id.get(), other_port), Arc::new(fake.clone()))
+        .await;
+    assert_eq!(result, Err(TunnelError::Bind));
+    assert!(String::from_utf8_lossy(&banner(port).await).starts_with("SSH-2.0"));
+    assert!(TcpStream::connect(("127.0.0.1", other_port)).await.is_err());
+    runner.stop(id).await.unwrap();
+}
+
+#[tokio::test]
 async fn should_stop_all_tunnels_when_connection_is_closed() {
     let first = TunnelId::new(3);
     let second = TunnelId::new(4);

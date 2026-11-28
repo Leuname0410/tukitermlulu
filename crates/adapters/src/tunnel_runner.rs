@@ -319,3 +319,32 @@ impl TunnelRunner for RusshTunnelRunner {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_fail_accept_loop_when_fifty_consecutive_accepts_fail() {
+        let mut consecutive = 0;
+        for expected in 1..MAX_CONSECUTIVE_ACCEPT_FAILURES {
+            let (next, failed) = accept_outcome(consecutive, false);
+            assert_eq!(next, expected);
+            assert!(!failed);
+            consecutive = next;
+        }
+        let (next, failed) = accept_outcome(consecutive, false);
+        assert_eq!(next, MAX_CONSECUTIVE_ACCEPT_FAILURES);
+        assert!(failed);
+        let (next, failed) = accept_outcome(u32::MAX, false);
+        assert_eq!(next, u32::MAX);
+        assert!(failed);
+    }
+
+    #[test]
+    fn should_reset_counter_when_accept_succeeds() {
+        let (next, failed) = accept_outcome(MAX_CONSECUTIVE_ACCEPT_FAILURES - 1, true);
+        assert_eq!(next, 0);
+        assert!(!failed);
+    }
+}
