@@ -314,6 +314,7 @@ mod tests {
         let fields = Arc::new(Mutex::new(Fields::default()));
         let sink = Arc::clone(&fields);
 
+        crate::key_loader::log_capture::install_fallback();
         tracing::subscriber::with_default(Collector(sink), || {
             tracing::callsite::rebuild_interest_cache();
             run(verifier.trust(&host(), &fp("SHA256:abcdefghijkl"))).unwrap();
@@ -336,6 +337,7 @@ mod tests {
         let fields = Arc::new(Mutex::new(Fields::default()));
         let sink = Arc::clone(&fields);
 
+        crate::key_loader::log_capture::install_fallback();
         tracing::subscriber::with_default(Collector(sink), || {
             tracing::callsite::rebuild_interest_cache();
             assert_eq!(

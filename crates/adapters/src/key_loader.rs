@@ -193,8 +193,47 @@ pub(crate) mod log_capture {
         }
     }
 
+    /// Subscriber global que descarta todo pero nunca deja un callsite en `Interest::never`.
+    struct Fallback;
+
+    impl Subscriber for Fallback {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            false
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, _: &Event<'_>) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+        fn register_callsite(
+            &self,
+            _: &'static Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::sometimes()
+        }
+        fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+            Some(tracing::level_filters::LevelFilter::TRACE)
+        }
+    }
+
+    /// Instala `Fallback` una vez. Sin él, un test sin captura que registra un callsite
+    /// mientras no hay subscribers vivos lo deja en `never`, y si eso se cruza con el
+    /// `rebuild_interest_cache` de otro test, el evento capturado se pierde (T-81e).
+    pub(crate) fn install_fallback() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            if let Err(error) = tracing::subscriber::set_global_default(Fallback) {
+                eprintln!("log_capture: global fallback not installed: {error}"); // log-exempt: test helper
+            }
+        });
+    }
+
     /// Ejecuta `emit` con un subscriber local y devuelve los eventos capturados.
     pub(crate) fn capture(emit: impl FnOnce()) -> Vec<String> {
+        install_fallback();
         let subscriber = LogCapture::default();
         let lines = Arc::clone(&subscriber.0);
         tracing::subscriber::with_default(subscriber, || {
