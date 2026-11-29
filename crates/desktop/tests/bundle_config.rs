@@ -180,7 +180,9 @@ fn should_allow_event_listening_in_the_main_window() {
     assert_eq!(capability["windows"], serde_json::json!(["main"]));
     let granted = permissions(&capability);
     assert!(
-        granted.iter().any(|p| p == "core:default" || p == "core:event:default"),
+        granted
+            .iter()
+            .any(|p| p == "core:default" || p == "core:event:default"),
         "la UI escucha los eventos transfers, tunnels y file-drop: {granted:?}"
     );
 }
