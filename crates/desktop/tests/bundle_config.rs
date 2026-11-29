@@ -157,3 +157,30 @@ fn should_pass_github_token_to_tauri_action_when_reading_release_workflow() {
         "jobs.build.env debe exponer GITHUB_TOKEN a tauri-action"
     );
 }
+
+fn default_capability() -> serde_json::Value {
+    let path = manifest_dir().join("capabilities/default.json");
+    let contents = std::fs::read_to_string(&path)
+        .expect("capabilities/default.json debe existir: sin él Tauri bloquea los eventos");
+    serde_json::from_str(&contents).expect("capabilities/default.json debe ser JSON válido")
+}
+
+fn permissions(capability: &serde_json::Value) -> Vec<String> {
+    capability["permissions"]
+        .as_array()
+        .expect("permissions debe ser una lista")
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn should_allow_event_listening_in_the_main_window() {
+    let capability = default_capability();
+    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    let granted = permissions(&capability);
+    assert!(
+        granted.iter().any(|p| p == "core:default" || p == "core:event:default"),
+        "la UI escucha los eventos transfers, tunnels y file-drop: {granted:?}"
+    );
+}
