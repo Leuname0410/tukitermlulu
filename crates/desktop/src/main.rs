@@ -43,14 +43,19 @@ use crate::ui_log::log_ui_error;
 fn main() {
     if let Err(error) = tauri::Builder::default()
         .setup(|app| {
-            match app.path().app_log_dir() {
-                Ok(log_dir) => match logging::init(&log_dir) {
-                    Ok(guard) => {
-                        app.manage(guard);
+            let exe = std::env::current_exe().ok();
+            let exe_dir = exe.as_deref().and_then(std::path::Path::parent);
+            match logging::resolve_log_dir(exe_dir, app.path().app_log_dir().ok()) {
+                Some(log_dir) => {
+                    match logging::init(&log_dir) {
+                        Ok(guard) => {
+                            app.manage(guard);
+                        }
+                        Err(error) => eprintln!("warning: file logging disabled: {error}"),
                     }
-                    Err(error) => eprintln!("warning: file logging disabled: {error}"),
-                },
-                Err(error) => eprintln!("warning: log directory unavailable: {error}"),
+                    app.manage(logging::LogDir(log_dir));
+                }
+                None => eprintln!("warning: log directory unavailable"),
             }
             let data_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&data_dir)?;

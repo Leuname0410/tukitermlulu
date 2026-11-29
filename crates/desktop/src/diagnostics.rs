@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
 
-use crate::logging::is_sensitive;
+use crate::logging::{LogDir, is_sensitive};
 use crate::sftp::downloads_dir;
 use crate::terminal::CommandError;
 
@@ -194,14 +194,20 @@ fn write_unique(dir: &Path, stamp: &str, report: &str) -> io::Result<PathBuf> {
 #[tauri::command]
 pub(crate) async fn export_diagnostics(app: AppHandle) -> Res<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let log_dir = app.path().app_log_dir().map_err(|error| {
-            tracing::error!(
-                event = "diagnostics",
-                operation = "resolve_log_dir",
-                kind = ?error
-            );
-            CommandError::new("io", "No se pudo resolver la carpeta de logs")
-        })?;
+        let log_dir = match app.try_state::<LogDir>() {
+            Some(dir) => dir.0.clone(),
+            None => {
+                tracing::error!(
+                    event = "diagnostics",
+                    operation = "resolve_log_dir",
+                    result = "unavailable"
+                );
+                return Err(CommandError::new(
+                    "io",
+                    "No se pudo resolver la carpeta de logs",
+                ));
+            }
+        };
         let report = build_report(
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,

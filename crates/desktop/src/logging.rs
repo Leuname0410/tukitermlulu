@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tracing::field::{Field, Visit};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -69,6 +69,44 @@ impl Visit for RedactingVisitor<'_> {
     }
 }
 
+/// Carpeta de logs resuelta al arrancar; la comparte la exportación del diagnóstico.
+pub(crate) struct LogDir(pub(crate) PathBuf);
+
+/// `logs/` junto al ejecutable si se puede escribir (instalación por usuario);
+/// si no (p. ej. `Program Files`, `/usr/bin`, un `.app` firmado), la carpeta de logs de la app.
+pub(crate) fn resolve_log_dir(
+    exe_dir: Option<&Path>,
+    fallback: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = exe_dir.map(|dir| dir.join("logs")) {
+        if is_writable(&dir) {
+            return Some(dir);
+        }
+        eprintln!(
+            "tukitermlulu: {} is not writable, using the app log dir",
+            dir.display()
+        ); // log-exempt: logger not initialized
+    }
+    fallback
+}
+
+fn is_writable(dir: &Path) -> bool {
+    let probe = dir.join(".write-test");
+    if fs::create_dir_all(dir)
+        .and_then(|()| fs::write(&probe, b""))
+        .is_err()
+    {
+        return false;
+    }
+    if let Err(error) = fs::remove_file(&probe) {
+        eprintln!(
+            "tukitermlulu: could not remove {}: {error}",
+            probe.display()
+        ); // log-exempt: logger not initialized
+    }
+    true
+}
+
 /// Instala el subscriber global con archivo diario y devuelve su guardia.
 pub(crate) fn init(log_dir: &Path) -> Result<WorkerGuard, io::Error> {
     fs::create_dir_all(log_dir)?;
@@ -112,7 +150,7 @@ mod tests {
     use tracing_subscriber::prelude::*;
     use tuki_core::ports::SecretString;
 
-    use super::{RedactingFields, init};
+    use super::{RedactingFields, init, resolve_log_dir};
 
     /// Escritor en memoria para comprobar el texto emitido por la capa de formato.
     #[derive(Clone, Default)]

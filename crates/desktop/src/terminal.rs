@@ -79,7 +79,9 @@ pub(crate) fn secret_store() -> KeyringSecretStore {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuthArgs {
-    Password { remember: bool },
+    Password {
+        remember: bool,
+    },
     Key {
         path: String,
         #[serde(rename = "hasPassphrase")]
