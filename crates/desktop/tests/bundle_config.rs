@@ -186,3 +186,12 @@ fn should_allow_event_listening_in_the_main_window() {
         "la UI escucha los eventos transfers, tunnels y file-drop: {granted:?}"
     );
 }
+
+#[test]
+fn should_allow_the_native_open_dialog_for_key_files() {
+    let granted = permissions(&default_capability());
+    assert!(
+        granted.iter().any(|p| p == "dialog:allow-open"),
+        "el formulario elige la llave con el diálogo del sistema: {granted:?}"
+    );
+}

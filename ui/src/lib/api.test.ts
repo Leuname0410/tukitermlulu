@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type AuthArgs,
@@ -27,6 +28,7 @@ import {
   deleteSession,
   disconnect,
   downloadsDir,
+  pickKeyFile,
   duplicateSession,
   enqueueDownload,
   enqueueUpload,
@@ -70,6 +72,8 @@ vi.mock("@tauri-apps/api/core", () => {
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: vi.fn() }));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 interface ChannelLike {
   onmessage?: (message: unknown) => void;
@@ -752,5 +756,18 @@ describe("typed terminal api", () => {
 
     unsubscribe();
     expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pickKeyFile [T-81d]", () => {
+  it("should return the single file chosen in the native dialog", async () => {
+    vi.mocked(open).mockResolvedValue("/home/alice/.ssh/id_ed25519");
+    await expect(pickKeyFile()).resolves.toBe("/home/alice/.ssh/id_ed25519");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ multiple: false, directory: false }));
+  });
+
+  it("should return null when the dialog is cancelled", async () => {
+    vi.mocked(open).mockResolvedValue(null);
+    await expect(pickKeyFile()).resolves.toBeNull();
   });
 });
