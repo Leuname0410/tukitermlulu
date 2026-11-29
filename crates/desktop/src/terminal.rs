@@ -1105,3 +1105,31 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod connect_args_contract {
+    use super::{AuthArgs, ConnectArgs};
+
+    /// JSON exacto que construye `ui/src/lib/api.ts` (`ConnectArgs`, camelCase).
+    fn parse(auth: &str) -> ConnectArgs {
+        let json = format!(
+            r#"{{"sessionId":1,"host":"3.130.194.86","port":22,"username":"ubuntu","auth":{auth},"rows":24,"cols":80}}"#
+        );
+        serde_json::from_str(&json).expect("api.ts payload must deserialize")
+    }
+
+    #[test]
+    fn should_accept_key_auth_with_camel_case_fields_from_the_ui() {
+        let args = parse(r#"{"kind":"key","path":"C:/keys/server.pem","hasPassphrase":false}"#);
+        assert!(matches!(
+            args.auth,
+            AuthArgs::Key { ref path, has_passphrase: false } if path == "C:/keys/server.pem"
+        ));
+    }
+
+    #[test]
+    fn should_accept_password_auth_from_the_ui() {
+        let args = parse(r#"{"kind":"password","remember":true}"#);
+        assert!(matches!(args.auth, AuthArgs::Password { remember: true }));
+    }
+}
