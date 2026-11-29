@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent, type JSX } from "react";
+import { KeyPathField } from "./KeyPathField";
 import type { ConnectTarget } from "../tabs/tabState";
 
 interface QuickConnectProps {
@@ -73,10 +74,7 @@ export function QuickConnect({ onSubmit }: QuickConnectProps): JSX.Element {
         </select>
       </label>
       {authKind === "key" && (
-        <label>
-          Ruta de llave
-          <input value={keyPath} onChange={(e) => setKeyPath(e.target.value)} />
-        </label>
+        <KeyPathField value={keyPath} onChange={setKeyPath} />
       )}
       <label>
         <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />

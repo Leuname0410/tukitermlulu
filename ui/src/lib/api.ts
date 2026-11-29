@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
 
 export type AuthArgs =
   | { kind: "password"; remember: boolean }
@@ -686,6 +687,12 @@ export async function sftpRemove(connectionId: number, path: string): Promise<vo
 /** Cambia los permisos Unix de una entrada remota. */
 export async function sftpChmod(connectionId: number, path: string, mode: number): Promise<void> {
   await invoke("sftp_chmod", { connectionId, path, mode });
+}
+
+/** Abre el diálogo nativo para elegir la llave privada; `null` si se cancela. */
+export async function pickKeyFile(): Promise<string | null> {
+  const selected = await open({ title: "Elegir llave privada", multiple: false, directory: false });
+  return typeof selected === "string" ? selected : null;
 }
 
 /** Devuelve la carpeta de Descargas del sistema para guardar sin diálogo nativo. */

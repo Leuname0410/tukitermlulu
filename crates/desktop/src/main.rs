@@ -42,6 +42,7 @@ use crate::ui_log::log_ui_error;
 
 fn main() {
     if let Err(error) = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let exe = std::env::current_exe().ok();
             let exe_dir = exe.as_deref().and_then(std::path::Path::parent);

@@ -13,13 +13,13 @@ afterEach(() => {
 
 describe("KeyPathField [T-81d]", () => {
   it("should fill the path with the file chosen in the system dialog", async () => {
-    vi.mocked(pickKeyFile).mockResolvedValue("C:\keys\server.pem");
+    vi.mocked(pickKeyFile).mockResolvedValue("C:/keys/server.pem");
     const onChange = vi.fn();
     render(<KeyPathField value="" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Examinar…" }));
 
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith("C:\keys\server.pem"));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith("C:/keys/server.pem"));
   });
 
   it("should keep the current path when the dialog is cancelled", async () => {

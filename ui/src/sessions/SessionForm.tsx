@@ -8,6 +8,7 @@ import {
   type SessionDto,
   type SessionInput,
 } from "../lib/api";
+import { KeyPathField } from "../connect/KeyPathField";
 import { ErrorMessage } from "../lib/ErrorMessage";
 
 export interface SessionFormProps {
@@ -167,10 +168,7 @@ export function SessionForm(props: SessionFormProps): JSX.Element {
         </>
       ) : (
         <>
-          <label>
-            Ruta de llave
-            <input value={keyPath} onChange={(event) => setKeyPath(event.target.value)} />
-          </label>
+          <KeyPathField value={keyPath} onChange={setKeyPath} />
           <label>
             <input
               type="checkbox"

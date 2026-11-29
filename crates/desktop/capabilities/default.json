@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos de la ventana principal: eventos del backend (transfers, tunnels, file-drop).",
+  "description": "Permisos de la ventana principal: eventos del backend (transfers, tunnels, file-drop) y diálogo para elegir la llave.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:allow-open"]
 }
