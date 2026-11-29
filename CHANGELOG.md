@@ -3,6 +3,16 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.1.0-beta.2] - 2026-11-29
+
+### Corregido
+- La conexión con llave privada fallaba siempre (`missing field has_passphrase`).
+- Tauri bloqueaba los eventos del backend: no se veía el progreso de las transferencias, el estado de los túneles en vivo ni se podían soltar archivos desde el sistema.
+
+### Añadido
+- Botón "Examinar…" para elegir la llave privada con el explorador de archivos del sistema.
+- Los logs se guardan en `logs/` junto al ejecutable cuando esa carpeta es escribible; si no (MSI en `Program Files`, `.deb`, AppImage) y siempre en macOS, en la carpeta de logs de la aplicación.
+
 ## [0.1.0-beta.1] - 2026-11-28
 
 Primera versión beta funcional de tukitermlulu, cliente SSH/SFTP de escritorio inspirado en MobaXterm.
@@ -30,3 +40,4 @@ Primera versión beta funcional de tukitermlulu, cliente SSH/SFTP de escritorio 
 - QA manual de macOS y Windows contra servidores reales pendiente.
 
 [0.1.0-beta.1]: https://github.com/Leuname0410/tukitermlulu/releases/tag/v0.1.0-beta.1
+[0.1.0-beta.2]: https://github.com/Leuname0410/tukitermlulu/releases/tag/v0.1.0-beta.2

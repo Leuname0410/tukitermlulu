@@ -5851,7 +5851,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tuki-adapters"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "keyring",
  "rusqlite",
@@ -5867,7 +5867,7 @@ dependencies = [
 
 [[package]]
 name = "tuki-application"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "mockall",
  "thiserror 2.0.21",
@@ -5878,7 +5878,7 @@ dependencies = [
 
 [[package]]
 name = "tuki-core"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "mockall",
  "thiserror 2.0.21",
@@ -5887,7 +5887,7 @@ dependencies = [
 
 [[package]]
 name = "tuki-desktop"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",

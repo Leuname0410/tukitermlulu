@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: Versión
-      description: Por ejemplo, 0.1.0-beta.1.
-      placeholder: 0.1.0-beta.1
+      description: Por ejemplo, 0.1.0-beta.2.
+      placeholder: 0.1.0-beta.2
     validations:
       required: true
   - type: dropdown
