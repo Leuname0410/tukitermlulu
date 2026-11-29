@@ -80,7 +80,11 @@ pub(crate) fn secret_store() -> KeyringSecretStore {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuthArgs {
     Password { remember: bool },
-    Key { path: String, has_passphrase: bool },
+    Key {
+        path: String,
+        #[serde(rename = "hasPassphrase")]
+        has_passphrase: bool,
+    },
 }
 
 /// Argumentos del comando `connect`. Los secretos se descartan al construir el dominio.
