@@ -57,7 +57,8 @@ export const config = {
   maxInstances: 1,
   capabilities: [
     {
-      browserName: "tauri",
+      // WebKitWebDriver rechaza otro nombre; en Windows tauri-driver lo cambia por webview2.
+      browserName: "wry",
       // WebKitWebDriver no soporta BiDi.
       "wdio:enforceWebDriverClassic": true,
       "tauri:options": { application },
@@ -65,7 +66,7 @@ export const config = {
   ],
   logLevel: "warn",
   waitforTimeout: 10_000,
-  connectionRetryTimeout: 30_000,
+  connectionRetryTimeout: 120_000,
   connectionRetryCount: 0,
   framework: "mocha",
   reporters: ["spec"],
