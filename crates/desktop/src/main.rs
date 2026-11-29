@@ -45,7 +45,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let exe = std::env::current_exe().ok();
-            let exe_dir = exe.as_deref().and_then(std::path::Path::parent);
+            // En macOS no se escribe dentro del .app: rompería el sello de la firma.
+            let exe_dir = exe
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .filter(|_| !cfg!(target_os = "macos"));
             match logging::resolve_log_dir(exe_dir, app.path().app_log_dir().ok()) {
                 Some(log_dir) => {
                     match logging::init(&log_dir) {
