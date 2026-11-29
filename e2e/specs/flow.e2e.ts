@@ -187,7 +187,8 @@ async function terminalLatencyMs(): Promise<number> {
     timeoutMsg: "La terminal no mostró los 200 caracteres",
   });
   const elapsed = Date.now() - started;
-  await browser.keys(["\uE009", "u"]); // Ctrl+U: limpia la línea sin ejecutarla.
+  // Borra la línea sin ejecutarla. Retroceso en vez de Ctrl+U: WebKitWebDriver no aplica el modificador.
+  await browser.keys("\uE003".repeat(200));
   return elapsed;
 }
 
