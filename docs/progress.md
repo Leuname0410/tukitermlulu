@@ -166,3 +166,4 @@ T-06 → T-07a → T-07b → T-08a → T-08b, encadenadas. `feat/T-08b-remaining
 | T-81d | APPROVE | 2 | 9 | botón "Examinar…" con el diálogo nativo (`tauri-plugin-dialog`, solo `open`) en el formulario de sesión y la conexión rápida |
 
 Excepción: T-81 la aplicó el orquestador (OpenCode sin cuota). Pendiente: T-81e (test inestable en `tuki-adapters`), `e2e-linux` (rama `fix/T-80g-e2e-linux`, sin mergear) y `v0.1.0-beta.2`.
+| T-81e | APPROVE | 1 | 3 | test inestable de `tuki-adapters`: callsite cacheado como `Interest::never` por carrera en `tracing-core`; subscriber global de respaldo. 60/60 |
