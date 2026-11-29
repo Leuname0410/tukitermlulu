@@ -258,3 +258,39 @@ repo/
 5. Jump host / ProxyJump.
 6. Soporte de ssh-agent y Pageant.
 7. Importar sesiones desde MobaXterm (`.mxtsessions`) y PuTTY.
+
+---
+
+## 10. Resumen de lo realizado (cierre al 2026-11-29)
+Detalle por ticket en `docs/progress.md` y `tickets/`. Estado de `main`: `8461611`, CI en verde (check Windows/Ubuntu).
+
+### Fases
+| Fase | Contenido |
+|---|---|
+| F0–F2 | Workspace hexagonal (`core` → `application` → `adapters` → `desktop`), puertos, transporte russh, carga de llaves OpenSSH / PEM / PPK v2-v3, secretos en keyring |
+| F3 | Terminal xterm.js por Tauri channels, pestañas y splits, WebGL con fallback, reconexión |
+| F4 | Gestor de sesiones en árbol con carpetas (SQLite), diálogos de contraseña / passphrase / huella |
+| F5 | Sidebar SFTP, navegación, menú contextual, arrastrar y soltar, transferencias en streaming con cola y cancelación |
+| F6 | Integración de shell (OSC 7): el sidebar sigue el directorio de la terminal |
+| F7 | CI en 3 SO, e2e (WebdriverIO + tauri-driver), KPIs, `release.yml`, README |
+| F8 | Túneles local / remoto / SOCKS con reconexión y apagado por inactividad |
+
+### Después de F8
+- **Revisión y auditoría de logs:** regla obligatoria (ningún catch sin log; nunca secretos, bytes de terminal ni contenido de archivos) con guardias automáticas en Rust y TS.
+- **Códigos de error (ADR-008):** `ErrorModule` + formato `MMMEE`; la UI muestra "**Error NNNNN** · mensaje"; catálogo generado en `docs/error-codes.md`.
+- **ADRs revisados por el humano (2026-11-28):** 002–008 aceptados. Cambios: `adapters` solo depende de `core` (guardia `layering.rs`); huella cambiada → "Reconectar y confiar en la nueva huella" con aprobación exacta; una shell por SO (bash / zsh / PowerShell); cancelar la contraseña descarta la conexión. ADR-001 sigue Propuesto.
+- **Beta 1 (`v0.1.0-beta.1`):** CHANGELOG, `SECURITY.md`, plantillas de issue/PR, release en los 3 SO (T-80a–f).
+- **Beta 2 (`v0.1.0-beta.2`, prerelease publicado):** tras la prueba del humano contra EC2 con `.pem`:
+  - T-81a: la conexión por llave fallaba siempre (`hasPassphrase` vs `has_passphrase`) → test de contrato UI↔backend. **Confirmado en Windows.**
+  - T-81b: faltaba la capability de Tauri; se bloqueaban los eventos (transferencias, túneles, file-drop).
+  - T-81c: logs en `<instalación>/logs` si es escribible; si no, carpeta de logs de la app (siempre en macOS).
+  - T-81d: botón "Examinar…" con el diálogo nativo (`tauri-plugin-dialog`) para elegir la llave.
+  - T-81e: test inestable de `tuki-adapters` (carrera de `Interest::never` en `tracing-core`) → 60/60.
+
+### Excepciones al flujo
+T-80g y T-81a–e los aplicó el orquestador porque OpenCode se quedó sin cuota, con autorización explícita del humano.
+
+### Pendiente (actividades en pausa)
+- `e2e-linux` sigue fallando: el archivo creado desde la terminal no aparece en el sidebar con WebKitWebDriver. Rama `fix/T-80g-e2e-linux` (sin merge) ya corrige la sesión (`browserName: "wry"`); falta capturar pantalla y texto de la terminal para diagnosticar.
+- Conexión por llave en macOS y Linux sin probar.
+- Humano: aceptar la invitación de ZenonFS, activar *Private vulnerability reporting*, QA manual (T-36), aprobar ADR-001, descripción del release beta 2.
