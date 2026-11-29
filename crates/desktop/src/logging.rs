@@ -201,6 +201,30 @@ mod tests {
     }
 
     #[test]
+    fn should_use_logs_next_to_the_executable_when_it_is_writable() {
+        let install = unique_path("install");
+        let _ = fs::remove_dir_all(&install);
+        fs::create_dir_all(&install).unwrap();
+
+        let chosen = resolve_log_dir(Some(&install), Some(unique_path("fallback")));
+        assert_eq!(chosen, Some(install.join("logs")));
+        assert!(!install.join("logs").join(".write-test").exists());
+        let _ = fs::remove_dir_all(&install);
+    }
+
+    #[test]
+    fn should_fall_back_to_the_app_log_dir_when_the_install_dir_is_not_writable() {
+        let occupied = unique_path("install-file");
+        let _ = fs::remove_dir_all(&occupied);
+        fs::write(&occupied, b"not a directory").unwrap();
+        let fallback = unique_path("fallback-dir");
+
+        let chosen = resolve_log_dir(Some(&occupied), Some(fallback.clone()));
+        assert_eq!(chosen, Some(fallback));
+        let _ = fs::remove_file(&occupied);
+    }
+
+    #[test]
     fn should_create_directory_when_init_receives_missing_dir() {
         let dir = unique_path("missing");
         let _ = fs::remove_dir_all(&dir);
