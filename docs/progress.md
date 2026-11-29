@@ -159,3 +159,10 @@ T-09 → T-10 → T-11 → T-12a → T-12b. `feat/T-12b-key-file-store` contiene
 
 ## F1: cerrada (2026-11-26)
 T-06 → T-07a → T-07b → T-08a → T-08b, encadenadas. `feat/T-08b-remaining-ports` contiene F0 + F1.
+
+| T-81a | APPROVE | 1 | 1 | `connect` aceptaba `has_passphrase` y la UI envía `hasPassphrase`: **ninguna conexión por llave funcionaba** en beta 1. Test de contrato con el JSON de `api.ts` |
+| T-81b | APPROVE | 1 | 2 | faltaba `capabilities/default.json`: Tauri bloqueaba `listen` (progreso de transferencias, estado de túneles, file-drop) |
+| T-81c | APPROVE | 2 | 3 | logs en `<instalación>/logs` si es escribible; si no (MSI, deb, AppImage) y siempre en macOS, `app_log_dir` |
+| T-81d | APPROVE | 2 | 9 | botón "Examinar…" con el diálogo nativo (`tauri-plugin-dialog`, solo `open`) en el formulario de sesión y la conexión rápida |
+
+Excepción: T-81 la aplicó el orquestador (OpenCode sin cuota). Pendiente: T-81e (test inestable en `tuki-adapters`), `e2e-linux` (rama `fix/T-80g-e2e-linux`, sin mergear) y `v0.1.0-beta.2`.
